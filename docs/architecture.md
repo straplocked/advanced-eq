@@ -5,7 +5,7 @@
 Advanced EQ is an open-source parametric equalizer plugin modeled after FabFilter Pro-Q 3. It provides a professional-grade 24-band EQ with real-time spectrum analysis, per-band stereo routing (including Mid/Side), an analog emulation mode, and a factory/user preset system.
 
 - **License**: GPL-3.0-or-later
-- **Framework**: JUCE 7.0.12
+- **Framework**: JUCE 8.0.18
 - **Language**: C++20
 - **Build system**: CMake 3.25+
 - **Plugin formats**: VST3, AU (macOS), CLAP, Standalone
@@ -236,7 +236,7 @@ JUCE is included as a subdirectory. CLAP support is optional via the `clap-juce-
 
 ## Key Design Decisions
 
-1. **JUCE 7.0.12**: Pinned to 7.x because JUCE 8.x requires macOS 11.1 SDK; this project targets 10.15 SDK. Font API uses `g.setFont(24.0f)` rather than JUCE 8's `FontOptions`.
+1. **JUCE 8.0.18**: Upgraded from 7.0.12 because JUCE 7 cannot build against the macOS 15+ SDK. The UI still uses the pre-8 Font calls (deprecated in JUCE 8, legacy metrics), so text sizes should match the JUCE 7 builds.
 
 2. **Cytomic SVF over biquad**: The TPT (Topology-Preserving Transform) structure is inherently stable under fast parameter modulation. All filter types share the same processing tick -- only the mix coefficients (m0, m1, m2) differ between Bell, Shelf, HP, LP, Notch, etc.
 

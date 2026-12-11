@@ -813,7 +813,7 @@ void EqCurveDisplay::drawTooltip (juce::Graphics& g)
     float x = frequencyToX (freq);
     float y = gainToY (gain) - 22.0f;
 
-    auto textWidth = g.getCurrentFont().getStringWidthFloat (text) + 12.0f;
+    auto textWidth = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 12.0f;
     auto tooltipBounds = juce::Rectangle<float> (x - textWidth / 2, y - 10, textWidth, 18.0f);
 
     // Clamp to display bounds

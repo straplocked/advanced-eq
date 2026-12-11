@@ -3,7 +3,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Build](https://github.com/straplocked/advanced-eq/actions/workflows/build.yml/badge.svg)](https://github.com/straplocked/advanced-eq/actions/workflows/build.yml)
 
-An open-source parametric equalizer audio plugin built with [JUCE 7](https://juce.com/). Features 24 bands, 9 filter types, 10 slope options, dynamic EQ, linear/natural/zero-latency phase modes, EQ matching, spectrum grab, surround/Atmos support, MIDI learn, and a real-time spectrum analyzer.
+An open-source parametric equalizer audio plugin built with [JUCE 8](https://juce.com/). Features 24 bands, 9 filter types, 10 slope options, dynamic EQ, linear/natural/zero-latency phase modes, EQ matching, spectrum grab, surround/Atmos support, MIDI learn, and a real-time spectrum analyzer.
 
 ![Advanced EQ](docs/images/plugin-screenshot.png)
 
@@ -229,7 +229,7 @@ advanced-eq/
 │       ├── Constants            # Global constants
 │       ├── FrequencyUtils       # MIDI/frequency conversions
 │       └── MathUtils            # dB, coordinate mapping
-├── JUCE/                        # JUCE 7.0.12 (submodule)
+├── JUCE/                        # JUCE 8.0.18 (submodule)
 ├── libs/clap-juce-extensions/   # CLAP support (submodule)
 ├── docs/                        # Architecture documentation
 ├── tests/                       # Unit tests

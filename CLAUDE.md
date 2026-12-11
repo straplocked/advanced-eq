@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Advanced EQ is a professional-grade open-source parametric equalizer audio plugin built with **C++20** and **JUCE 7.0.12**. It provides 24 bands, 9 filter types, 10 slopes, dynamic EQ, real-time spectrum analysis, EQ matching, Mid/Side processing, and analog emulation. Ships as VST3, AU, CLAP, AAX, and Standalone.
+Advanced EQ is a professional-grade open-source parametric equalizer audio plugin built with **C++20** and **JUCE 8.0.18**. It provides 24 bands, 9 filter types, 10 slopes, dynamic EQ, real-time spectrum analysis, EQ matching, Mid/Side processing, and analog emulation. Ships as VST3, AU, CLAP, AAX, and Standalone.
 
 **License**: GPL-3.0-or-later
 **Version**: 0.1.0
@@ -127,7 +127,7 @@ void process( juce::AudioBuffer<float>& buffer );
 
 ## CI/CD
 
-- **build.yml**: Runs on push/PR to `main`. Builds on macOS (macos-14), Windows (VS 2022), Linux (ubuntu-latest). Uploads plugin artifacts.
+- **build.yml**: Runs on push/PR to `main`. Builds on macOS (macos-14 and macos-15), Windows (VS 2022), Linux (ubuntu-latest). Uploads plugin artifacts.
 - **release.yml**: Triggered by `v*` tags. Validates version against CMakeLists.txt, builds platform installers (DMG, NSIS .exe, tar.gz), creates GitHub Release.
 
 ## Documentation
