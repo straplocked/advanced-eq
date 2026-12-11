@@ -190,21 +190,26 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     // Report latency from oversampling
     setLatencySamples (processingChain.getLatencyInSamples());
 
+    // Only the main bus is processed. When the host enables the (unused)
+    // sidechain bus, `buffer` also carries its channels after the main ones,
+    // and the DSP is prepared for the main channel count only.
+    auto mainBuffer = getBusBuffer (buffer, true, 0);
+
     // Capture pre-EQ spectrum
     bool analyzerOn = rawAnalyzerOn->load() >= 0.5f;
     if (analyzerOn)
-        fftProcessorPre.pushSamples (buffer, buffer.getNumSamples());
+        fftProcessorPre.pushSamples (mainBuffer, mainBuffer.getNumSamples());
 
     // Process audio through EQ
-    processingChain.process (buffer);
+    processingChain.process (mainBuffer);
 
     // Output stereo width (M/S encoding)
     float width = rawOutputWidth->load();
-    if (buffer.getNumChannels() >= 2 && std::abs (width - 1.0f) > 0.001f)
+    if (mainBuffer.getNumChannels() >= 2 && std::abs (width - 1.0f) > 0.001f)
     {
-        float* dataL = buffer.getWritePointer (0);
-        float* dataR = buffer.getWritePointer (1);
-        int ns = buffer.getNumSamples();
+        float* dataL = mainBuffer.getWritePointer (0);
+        float* dataR = mainBuffer.getWritePointer (1);
+        int ns = mainBuffer.getNumSamples();
 
         for (int i = 0; i < ns; ++i)
         {
@@ -219,23 +224,23 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     // Phase inversion (after all processing)
     if (rawPhaseInvert->load() >= 0.5f)
     {
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        for (int ch = 0; ch < mainBuffer.getNumChannels(); ++ch)
             juce::FloatVectorOperations::negate (
-                buffer.getWritePointer (ch),
-                buffer.getReadPointer (ch),
-                buffer.getNumSamples());
+                mainBuffer.getWritePointer (ch),
+                mainBuffer.getReadPointer (ch),
+                mainBuffer.getNumSamples());
     }
 
     // Capture post-EQ spectrum
     if (analyzerOn)
-        fftProcessorPost.pushSamples (buffer, buffer.getNumSamples());
+        fftProcessorPost.pushSamples (mainBuffer, mainBuffer.getNumSamples());
 
     // Output level metering
-    int numSamples = buffer.getNumSamples();
+    int numSamples = mainBuffer.getNumSamples();
     for (int i = 0; i < numSamples; ++i)
     {
-        float sampleL = (buffer.getNumChannels() > 0) ? buffer.getReadPointer (0)[i] : 0.0f;
-        float sampleR = (buffer.getNumChannels() > 1) ? buffer.getReadPointer (1)[i] : sampleL;
+        float sampleL = (mainBuffer.getNumChannels() > 0) ? mainBuffer.getReadPointer (0)[i] : 0.0f;
+        float sampleR = (mainBuffer.getNumChannels() > 1) ? mainBuffer.getReadPointer (1)[i] : sampleL;
 
         // Peak detection with decay
         float absL = std::abs (sampleL);
