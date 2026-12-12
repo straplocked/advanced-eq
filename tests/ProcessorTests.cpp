@@ -12,12 +12,18 @@
 #include "parameters/ParameterIDs.h"
 #include <juce_events/juce_events.h>
 
+#if JUCE_MAC
+ #include <CoreFoundation/CFRunLoop.h>
+#endif
+
+#if ! JUCE_MAC
 namespace juce::detail
 {
     // Defined in juce_events (Linux/Windows); lets the tests pump the
     // message queue without JUCE_MODAL_LOOPS_PERMITTED.
     bool dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages);
 }
+#endif
 
 namespace
 {
@@ -93,8 +99,12 @@ namespace
         auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
         while (juce::Time::getMillisecondCounter() < end)
         {
+           #if JUCE_MAC
+            CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.002, true);
+           #else
             if (! juce::detail::dispatchNextMessageOnSystemQueue (true))
                 juce::Thread::sleep (2);
+           #endif
         }
     }
 }
