@@ -394,3 +394,13 @@ void EqBand::computeMagnitudeResponse (const double* frequencies, double* magnit
         magnitudes[i] = 20.0 * std::log10 (std::max (mag, 1e-10));
     }
 }
+
+void EqBand::addMagnitudeResponse (const double* frequencies, double* magnitudes,
+                                   int numPoints) const
+{
+    if (! active)
+        return;
+
+    for (int i = 0; i < numPoints; ++i)
+        magnitudes[i] += filterL.getMagnitudeAtFrequency (frequencies[i]);
+}

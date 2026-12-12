@@ -59,6 +59,10 @@ public:
     void computeMagnitudeResponse (const double* frequencies, double* magnitudes,
                                    int numPoints) const;
 
+    /** Adds this band's magnitude (dB) to `magnitudes` (no-op if inactive). */
+    void addMagnitudeResponse (const double* frequencies, double* magnitudes,
+                               int numPoints) const;
+
     bool isActive() const { return active; }
     FilterType getFilterType() const { return filterType; }
     StereoPlacement getStereoPlacement() const { return stereoPlacement; }

@@ -136,7 +136,18 @@ public:
      *
      * @return Compensation gain in dB (negative if EQ is boosting overall).
      */
-    float computeAutoGainCompensation() const;
+    float computeAutoGainCompensation() const { return cachedAutoGainDb; }
+
+    /**
+     * @brief Apply pending band-parameter changes to the target-response model.
+     *
+     * Call once per block after all updateBand() calls. When any band's
+     * parameters changed this rebuilds the target-response filters used for
+     * auto gain and phase-mode kernels, refreshes the cached auto-gain value
+     * and requests a kernel rebuild. Allocation-free; uses a try-lock so it
+     * never blocks the audio thread (retries next block if contended).
+     */
+    void commitParameterChanges();
 
     /**
      * @brief Enable or disable analog-mode processing globally.
@@ -201,6 +212,21 @@ public:
 
 private:
     void processBands (juce::AudioBuffer<float>& buffer);
+    void applyCharacter (juce::AudioBuffer<float>& buffer);
+    float computeAutoGainFromTargets() const;
+
+    /** Composite magnitude of the *target* parameters (not the smoothed or
+        dynamically modulated live filters). Caller must hold responseLock. */
+    void computeTargetCompositeMagnitude (const double* frequencies, double* magnitudes,
+                                          int numPoints) const;
+
+    // Target-response model (static band settings), used for auto gain and
+    // the linear/natural phase kernels.
+    std::array<CascadedFilter, Constants::kMaxBands> responseFilters;
+    std::array<BandParameters, Constants::kMaxBands> lastParams {};
+    juce::SpinLock responseLock;
+    bool responseDirty = true;
+    float cachedAutoGainDb = 0.0f;
 
     std::array<EqBand, Constants::kMaxBands> bands;
 

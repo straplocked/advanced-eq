@@ -41,9 +41,19 @@ void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
     linearPhaseEngine.prepare (sr, maxBlock, numCh);
     naturalPhaseEngine.prepare (sr, maxBlock, numCh);
 
+    // Target-response model at the base rate (not the live, smoothed or
+    // dynamically modulated filters, which the audio thread is mutating).
+    {
+        const juce::SpinLock::ScopedLockType lock (responseLock);
+        for (auto& f : responseFilters)
+            f.prepare (sr);
+        responseDirty = true;
+    }
+
     auto magCallback = [this] (const double* frequencies, double* magnitudes, int numPoints)
     {
-        computeCompositeMagnitude (frequencies, magnitudes, numPoints);
+        const juce::SpinLock::ScopedLockType lock (responseLock);
+        computeTargetCompositeMagnitude (frequencies, magnitudes, numPoints);
     };
 
     linearPhaseEngine.setMagnitudeCallback (magCallback);
@@ -82,7 +92,7 @@ void ProcessingChain::setOversamplingFactor (int factorIndex)
     if (oversampler4x) oversampler4x->reset();
 }
 
-float ProcessingChain::computeAutoGainCompensation() const
+float ProcessingChain::computeAutoGainFromTargets() const
 {
     constexpr int numFreqs = 31;
     double frequencies[numFreqs];
@@ -95,7 +105,7 @@ float ProcessingChain::computeAutoGainCompensation() const
         frequencies[i] = 20.0 * std::pow (1000.0, t); // 20 Hz to 20 kHz
     }
 
-    computeCompositeMagnitude (frequencies, magnitudes, numFreqs);
+    computeTargetCompositeMagnitude (frequencies, magnitudes, numFreqs);
 
     // Compute RMS energy offset: convert dB magnitudes to power, average, back to dB
     double sumPower = 0.0;
@@ -109,6 +119,31 @@ float ProcessingChain::computeAutoGainCompensation() const
     double rmsGainDB = 10.0 * std::log10 (std::max (avgPower, 1e-10));
 
     return (float) -rmsGainDB;
+}
+
+void ProcessingChain::commitParameterChanges()
+{
+    if (! responseDirty)
+        return;
+
+    const juce::SpinLock::ScopedTryLockType lock (responseLock);
+    if (! lock.isLocked())
+        return; // kernel thread is reading; try again next block
+
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+    {
+        const auto& p = lastParams[(size_t) i];
+        if (p.active)
+            responseFilters[(size_t) i].setParameters (p.type, p.frequency, p.q, p.gain, p.slopeDBPerOct);
+    }
+
+    cachedAutoGainDb = computeAutoGainFromTargets();
+    responseDirty = false;
+
+    if (currentProcessingMode == 1)
+        naturalPhaseEngine.requestKernelUpdate();
+    else if (currentProcessingMode == 2)
+        linearPhaseEngine.requestKernelUpdate();
 }
 
 void ProcessingChain::setProcessingMode (int mode)
@@ -363,11 +398,23 @@ void ProcessingChain::updateBand (int bandIndex, const BandParameters& params)
     {
         bands[(size_t) bandIndex].updateParameters (params);
 
-        // Trigger kernel rebuild in phase modes when band parameters change
-        if (currentProcessingMode == 1)
-            naturalPhaseEngine.requestKernelUpdate();
-        else if (currentProcessingMode == 2)
-            linearPhaseEngine.requestKernelUpdate();
+        // Track changes of the static settings; the target-response model,
+        // auto gain and phase-mode kernels are refreshed only when they change
+        // (previously every block requested a kernel rebuild, keeping the
+        // kernel thread busy permanently in linear/natural phase modes).
+        auto& last = lastParams[(size_t) bandIndex];
+        const bool changed = last.active != params.active
+            || (params.active && (last.type != params.type
+                                  || last.frequency != params.frequency
+                                  || last.gain != params.gain
+                                  || last.q != params.q
+                                  || last.slopeDBPerOct != params.slopeDBPerOct
+                                  || last.stereoPlacement != params.stereoPlacement));
+        if (changed)
+        {
+            last = params;
+            responseDirty = true;
+        }
     }
 }
 
@@ -427,20 +474,31 @@ void ProcessingChain::computeCompositeMagnitude (const double* frequencies,
                                                   double* magnitudes,
                                                   int numPoints) const
 {
-    // Start at 0 dB (unity)
+    // Sum magnitudes (in dB, since bands cascade) of the live band filters.
+    // No temporary allocation: this used to build a std::vector per call.
     for (int i = 0; i < numPoints; ++i)
         magnitudes[i] = 0.0;
 
-    // Sum magnitudes from all active bands (in dB, since they cascade)
-    std::vector<double> bandMag (numPoints);
     for (const auto& band : bands)
-    {
         if (band.isActive())
-        {
-            band.computeMagnitudeResponse (frequencies, bandMag.data(), numPoints);
-            for (int i = 0; i < numPoints; ++i)
-                magnitudes[i] += bandMag[i];
-        }
+            band.addMagnitudeResponse (frequencies, magnitudes, numPoints);
+}
+
+void ProcessingChain::computeTargetCompositeMagnitude (const double* frequencies,
+                                                        double* magnitudes,
+                                                        int numPoints) const
+{
+    for (int i = 0; i < numPoints; ++i)
+        magnitudes[i] = 0.0;
+
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! lastParams[(size_t) b].active)
+            continue;
+
+        const auto& f = responseFilters[(size_t) b];
+        for (int i = 0; i < numPoints; ++i)
+            magnitudes[i] += f.getMagnitudeAtFrequency (frequencies[i]);
     }
 }
 

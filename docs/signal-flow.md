@@ -333,7 +333,7 @@ This guarantees that the UI thread always sees a complete, consistent frame of F
 The plugin reports its latency dynamically via `setLatencySamples()` based on the active processing mode:
 
 - **Zero Latency (IIR) mode:** 0 samples (plus oversampling filter latency if 2x/4x enabled)
-- **Natural Phase mode:** `kernelSize / 2` = 1024 samples (~23ms at 44.1 kHz)
+- **Natural Phase mode:** 0 samples (minimum-phase FIR built from the composite magnitude)
 - **Linear Phase mode:** `kernelSize / 2` = 2048 samples (~46ms at 44.1 kHz, configurable up to 8192)
 
 The FFT analysis runs as a side-chain and does not affect the audio path.

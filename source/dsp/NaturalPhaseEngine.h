@@ -27,7 +27,8 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer);
 
-    int getLatencyInSamples() const { return kernelSize / 2; }
+    /** Minimum-phase FIR: no added latency. */
+    int getLatencyInSamples() const { return 0; }
 
     using MagnitudeCallback = LinearPhaseEngine::MagnitudeCallback;
     void setMagnitudeCallback (MagnitudeCallback callback);
@@ -35,12 +36,13 @@ public:
 
 private:
     void generateKernel();
-    void computeMinimumPhase (std::vector<float>& impulseResponse);
+    static void computeMinimumPhase (const std::vector<double>& magnitudesLinear,
+                                     std::vector<float>& impulseResponse);
 
     double sampleRate = 44100.0;
     int maxBlockSize = 512;
     int numChannels = 2;
-    int kernelSize = 2048; // Shorter than linear phase
+    int kernelSize = 4096;
 
     juce::dsp::Convolution convolver;
     std::mutex kernelMutex;

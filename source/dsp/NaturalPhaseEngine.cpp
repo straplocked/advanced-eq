@@ -68,77 +68,57 @@ void NaturalPhaseEngine::requestKernelUpdate()
         kernelThread->notify();
 }
 
-void NaturalPhaseEngine::computeMinimumPhase (std::vector<float>& impulseResponse)
+void NaturalPhaseEngine::computeMinimumPhase (const std::vector<double>& magnitudesLinear,
+                                              std::vector<float>& impulseResponse)
 {
-    int N = (int) impulseResponse.size();
-    int fftOrder = (int) std::round (std::log2 ((double) N));
+    // Homomorphic (real-cepstrum) minimum-phase reconstruction.
+    // magnitudesLinear holds |H| at fftSize/2 + 1 uniformly spaced bins.
+    const int numBins = (int) magnitudesLinear.size();
+    const int fftSize = (numBins - 1) * 2;
+    const int fftOrder = (int) std::round (std::log2 ((double) fftSize));
     juce::dsp::FFT fft (fftOrder);
 
-    // Forward FFT
-    std::vector<float> fftData ((size_t) N * 2, 0.0f);
-    for (int i = 0; i < N; ++i)
-        fftData[(size_t) (i * 2)] = impulseResponse[(size_t) i];
+    using C = juce::dsp::Complex<float>;
+    std::vector<C> a ((size_t) fftSize), b ((size_t) fftSize);
 
-    fft.performRealOnlyForwardTransform (fftData.data(), true);
-
-    // Compute log magnitude (cepstral domain)
-    int numBins = N / 2 + 1;
-    std::vector<float> logMag ((size_t) N * 2, 0.0f);
-
-    for (int i = 0; i < numBins; ++i)
+    // 1. log|H| over the full (mirrored) spectrum
+    for (int k = 0; k < fftSize; ++k)
     {
-        float re = fftData[(size_t) (i * 2)];
-        float im = fftData[(size_t) (i * 2 + 1)];
-        float mag = std::sqrt (re * re + im * im);
-        logMag[(size_t) (i * 2)] = std::log (std::max (mag, 1e-10f));
-        logMag[(size_t) (i * 2 + 1)] = 0.0f;
+        const int bin = (k <= fftSize / 2) ? k : fftSize - k;
+        a[(size_t) k] = C ((float) std::log (std::max (magnitudesLinear[(size_t) bin], 1.0e-8)), 0.0f);
     }
 
-    // Mirror
-    for (int i = 1; i < N / 2; ++i)
+    // 2. real cepstrum
+    fft.perform (a.data(), b.data(), true);
+
+    // 3. fold the cepstrum onto positive quefrencies (causal)
+    for (int n = 0; n < fftSize; ++n)
     {
-        logMag[(size_t) ((N - i) * 2)] = logMag[(size_t) (i * 2)];
-        logMag[(size_t) ((N - i) * 2 + 1)] = 0.0f;
+        float w = 0.0f;
+        if (n == 0 || n == fftSize / 2) w = 1.0f;
+        else if (n < fftSize / 2)       w = 2.0f;
+        a[(size_t) n] = C (b[(size_t) n].real() * w, 0.0f);
     }
 
-    // IFFT to get cepstrum
-    fft.performRealOnlyInverseTransform (logMag.data());
+    // 4. back to the log spectrum, exponentiate
+    fft.perform (a.data(), b.data(), false);
+    for (int k = 0; k < fftSize; ++k)
+        a[(size_t) k] = std::exp (b[(size_t) k]);
 
-    // Apply causal window to cepstrum (minimum phase reconstruction)
-    // Keep DC, double positive time, zero negative time
-    std::vector<float> causalCepstrum ((size_t) N * 2, 0.0f);
-    causalCepstrum[0] = logMag[0]; // DC
-    for (int i = 1; i < N / 2; ++i)
+    // 5. minimum-phase impulse response
+    fft.perform (a.data(), b.data(), true);
+
+    const int n = (int) impulseResponse.size();
+    for (int i = 0; i < n; ++i)
+        impulseResponse[(size_t) i] = (i < fftSize) ? b[(size_t) i].real() : 0.0f;
+
+    // Fade out the last quarter of the truncated response (half Hann)
+    const int fadeLen = n / 4;
+    for (int i = 0; i < fadeLen; ++i)
     {
-        causalCepstrum[(size_t) (i * 2)] = logMag[(size_t) i] * 2.0f;
+        const float w = 0.5f * (1.0f + std::cos (juce::MathConstants<float>::pi * (float) (i + 1) / (float) fadeLen));
+        impulseResponse[(size_t) (n - fadeLen + i)] *= w;
     }
-    causalCepstrum[(size_t) (N)] = logMag[(size_t) (N / 2)]; // Nyquist
-
-    // FFT to get minimum-phase log spectrum
-    fft.performRealOnlyForwardTransform (causalCepstrum.data(), true);
-
-    // Exponentiate to get minimum-phase spectrum, then IFFT
-    for (int i = 0; i < numBins; ++i)
-    {
-        float logRe = causalCepstrum[(size_t) (i * 2)];
-        float logIm = causalCepstrum[(size_t) (i * 2 + 1)];
-        float mag = std::exp (logRe);
-        float phase = logIm;
-        fftData[(size_t) (i * 2)]     = mag * std::cos (phase);
-        fftData[(size_t) (i * 2 + 1)] = mag * std::sin (phase);
-    }
-
-    // Mirror for IFFT
-    for (int i = 1; i < N / 2; ++i)
-    {
-        fftData[(size_t) ((N - i) * 2)]     = fftData[(size_t) (i * 2)];
-        fftData[(size_t) ((N - i) * 2 + 1)] = -fftData[(size_t) (i * 2 + 1)];
-    }
-
-    fft.performRealOnlyInverseTransform (fftData.data());
-
-    for (int i = 0; i < N; ++i)
-        impulseResponse[(size_t) i] = fftData[(size_t) i];
 }
 
 void NaturalPhaseEngine::generateKernel()
@@ -152,77 +132,31 @@ void NaturalPhaseEngine::generateKernel()
     if (! callback || sampleRate <= 0)
         return;
 
-    int N = kernelSize;
-    int halfN = N / 2;
-    int numBins = halfN + 1;
+    // Evaluate the response on a finer grid than the kernel length so the
+    // low-frequency shape survives, then truncate the min-phase response.
+    // Previously this blended a linear-phase IR (centred at N/2) with a
+    // min-phase IR (at 0) sample-by-sample, which comb-filtered the result,
+    // and the min-phase step read the FFT output with the wrong layout.
+    const int fftSize = kernelSize * 4;
+    const int numBins = fftSize / 2 + 1;
 
-    // Get magnitude response
     std::vector<double> frequencies ((size_t) numBins);
-    std::vector<double> magnitudes ((size_t) numBins);
+    std::vector<double> magnitudesDb ((size_t) numBins);
 
     for (int i = 0; i < numBins; ++i)
-        frequencies[(size_t) i] = (double) i * sampleRate / (double) N;
+        frequencies[(size_t) i] = (double) i * sampleRate / (double) fftSize;
 
-    callback (frequencies.data(), magnitudes.data(), numBins);
+    callback (frequencies.data(), magnitudesDb.data(), numBins);
 
-    // Create linear-phase impulse response
-    std::vector<float> linearIR ((size_t) N, 0.0f);
-    {
-        std::vector<float> fftData ((size_t) N * 2, 0.0f);
-        for (int i = 0; i < numBins; ++i)
-        {
-            float linearMag = std::pow (10.0f, (float) magnitudes[i] / 20.0f);
-            fftData[(size_t) (i * 2)] = linearMag;
-        }
-        for (int i = 1; i < halfN; ++i)
-        {
-            fftData[(size_t) ((N - i) * 2)] = fftData[(size_t) (i * 2)];
-        }
+    std::vector<double> magnitudesLinear ((size_t) numBins);
+    for (int i = 0; i < numBins; ++i)
+        magnitudesLinear[(size_t) i] = std::pow (10.0, magnitudesDb[(size_t) i] / 20.0);
 
-        int fftOrder = (int) std::round (std::log2 ((double) N));
-        juce::dsp::FFT ifft (fftOrder);
-        ifft.performRealOnlyInverseTransform (fftData.data());
+    std::vector<float> ir ((size_t) kernelSize, 0.0f);
+    computeMinimumPhase (magnitudesLinear, ir);
 
-        for (int i = 0; i < N; ++i)
-        {
-            int shifted = (i + halfN) % N;
-            linearIR[(size_t) i] = fftData[(size_t) shifted];
-        }
-    }
-
-    // Create minimum-phase impulse response
-    std::vector<float> minPhaseIR (linearIR);
-    computeMinimumPhase (minPhaseIR);
-
-    // Blend: minimum-phase emphasis at low freq, linear-phase at high freq
-    // Use a crossfade based on frequency: below 500 Hz → minimum phase, above 2 kHz → linear phase
-    std::vector<float> blendedIR ((size_t) N, 0.0f);
-    float crossoverLow = 500.0f;
-    float crossoverHigh = 2000.0f;
-
-    for (int i = 0; i < N; ++i)
-    {
-        // Simple time-domain blend (approximate — a proper frequency-domain blend would be better)
-        float t = (float) i / (float) N;
-        // Closer to center → more linear phase, edges → more minimum phase
-        float blend = juce::jlimit (0.0f, 1.0f, std::abs (t - 0.5f) * 4.0f);
-        blendedIR[(size_t) i] = linearIR[(size_t) i] * (1.0f - blend * 0.5f)
-                                + minPhaseIR[(size_t) i] * (blend * 0.5f);
-    }
-
-    // Normalize
-    float sum = 0.0f;
-    for (auto& s : blendedIR)
-        sum += s;
-    if (std::abs (sum) > 1e-10f)
-    {
-        float invSum = 1.0f / sum;
-        for (auto& s : blendedIR)
-            s *= invSum;
-    }
-
-    juce::AudioBuffer<float> kernelBuffer (1, N);
-    kernelBuffer.copyFrom (0, 0, blendedIR.data(), N);
+    juce::AudioBuffer<float> kernelBuffer (1, kernelSize);
+    kernelBuffer.copyFrom (0, 0, ir.data(), kernelSize);
 
     convolver.loadImpulseResponse (std::move (kernelBuffer),
                                     sampleRate, juce::dsp::Convolution::Stereo::yes,

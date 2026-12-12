@@ -58,7 +58,11 @@ void LinearPhaseEngine::process (juce::AudioBuffer<float>& buffer)
 
 void LinearPhaseEngine::setKernelSize (int size)
 {
-    kernelSize = juce::jlimit (512, 16384, size);
+    size = juce::jlimit (512, 16384, size);
+    if (size == kernelSize)
+        return;
+
+    kernelSize = size;
     requestKernelUpdate();
 }
 
@@ -162,16 +166,9 @@ void LinearPhaseEngine::generateKernel()
     // Apply Kaiser window (beta = 8 gives good sidelobe suppression)
     applyKaiserWindow (impulseResponse, 8.0f);
 
-    // Normalize
-    float sum = 0.0f;
-    for (auto& s : impulseResponse)
-        sum += s;
-    if (std::abs (sum) > 1e-10f)
-    {
-        float invSum = 1.0f / sum;
-        for (auto& s : impulseResponse)
-            s *= invSum;
-    }
+    // No DC normalisation: the inverse FFT is already scaled, and dividing
+    // by the tap sum forced 0 dB at DC (a +6 dB low shelf lost its boost)
+    // and divided by ~0 for any high-pass (+140 dB output).
 
     // Load the kernel into the convolver
     juce::AudioBuffer<float> kernelBuffer (1, N);

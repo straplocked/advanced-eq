@@ -159,6 +159,8 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
+    processingChain.commitParameterChanges();
+
     // Publish band data to instance registry for collision detection
     {
         std::array<InstanceRegistry::BandInfo, Constants::kMaxBands> bandInfos;
