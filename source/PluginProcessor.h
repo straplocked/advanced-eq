@@ -108,6 +108,11 @@ private:
     std::atomic<float>* rawMidiPC      = nullptr;
     std::atomic<float>* rawOutputWidth = nullptr;
     std::atomic<float>* rawLPQuality   = nullptr;
+    std::atomic<float>* rawOutputPan   = nullptr;
+
+    juce::SmoothedValue<float> smoothedWidth { 1.0f };
+    juce::SmoothedValue<float> smoothedPan { 0.0f };
+    juce::SmoothedValue<float> smoothedPolarity { 1.0f };
 
     int preparedBlockSize = 512;
 

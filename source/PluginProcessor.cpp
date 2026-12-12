@@ -40,6 +40,7 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawProcessMode = apvts.getRawParameterValue (ParamIDs::kProcessMode);
     rawMidiPC      = apvts.getRawParameterValue (ParamIDs::kMidiProgramChange);
     rawOutputWidth = apvts.getRawParameterValue (ParamIDs::kOutputWidth);
+    rawOutputPan   = apvts.getRawParameterValue (ParamIDs::kOutputPan);
     rawLPQuality   = apvts.getRawParameterValue (ParamIDs::kLinearPhaseQuality);
 }
 
@@ -86,6 +87,13 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     rmsSampleCount = 0;
 
     // Peak decay: ~20 dB/s at the given sample rate
+    smoothedWidth.reset (sampleRate, 0.02);
+    smoothedWidth.setCurrentAndTargetValue (rawOutputWidth->load());
+    smoothedPan.reset (sampleRate, 0.02);
+    smoothedPan.setCurrentAndTargetValue (rawOutputPan->load());
+    smoothedPolarity.reset (sampleRate, 0.01);
+    smoothedPolarity.setCurrentAndTargetValue (rawPhaseInvert->load() >= 0.5f ? -1.0f : 1.0f);
+
     peakDecayCoeff = std::exp (-1.0f / (float) (sampleRate * 0.3f));
     peakHoldL = 0.0f;
     peakHoldR = 0.0f;
@@ -239,32 +247,55 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // Output stereo width (M/S encoding)
-    float width = rawOutputWidth->load();
-    if (mainBuffer.getNumChannels() >= 2 && std::abs (width - 1.0f) > 0.001f)
+    // Output stage: stereo width, balance (pan) and polarity, all smoothed
+    // so automation and toggles do not click (they were applied raw).
     {
-        float* dataL = mainBuffer.getWritePointer (0);
-        float* dataR = mainBuffer.getWritePointer (1);
-        int ns = mainBuffer.getNumSamples();
+        smoothedWidth.setTargetValue (rawOutputWidth->load());
+        smoothedPan.setTargetValue (juce::jlimit (-1.0f, 1.0f, rawOutputPan->load()));
+        smoothedPolarity.setTargetValue (rawPhaseInvert->load() >= 0.5f ? -1.0f : 1.0f);
 
-        for (int i = 0; i < ns; ++i)
+        const int ns = mainBuffer.getNumSamples();
+        const int numCh = mainBuffer.getNumChannels();
+        const bool stereo = numCh >= 2;
+
+        const bool needsStage = smoothedWidth.isSmoothing() || smoothedPan.isSmoothing()
+                                || smoothedPolarity.isSmoothing()
+                                || std::abs (smoothedWidth.getCurrentValue() - 1.0f) > 1.0e-4f
+                                || std::abs (smoothedPan.getCurrentValue()) > 1.0e-4f
+                                || smoothedPolarity.getCurrentValue() < 0.0f;
+
+        if (needsStage)
         {
-            float mid  = (dataL[i] + dataR[i]) * 0.5f;
-            float side = (dataL[i] - dataR[i]) * 0.5f;
-            side *= width;
-            dataL[i] = mid + side;
-            dataR[i] = mid - side;
-        }
-    }
+            float* dataL = mainBuffer.getWritePointer (0);
+            float* dataR = stereo ? mainBuffer.getWritePointer (1) : nullptr;
 
-    // Phase inversion (after all processing)
-    if (rawPhaseInvert->load() >= 0.5f)
-    {
-        for (int ch = 0; ch < mainBuffer.getNumChannels(); ++ch)
-            juce::FloatVectorOperations::negate (
-                mainBuffer.getWritePointer (ch),
-                mainBuffer.getReadPointer (ch),
-                mainBuffer.getNumSamples());
+            for (int i = 0; i < ns; ++i)
+            {
+                const float width = smoothedWidth.getNextValue();
+                const float pan = smoothedPan.getNextValue();
+                const float polarity = smoothedPolarity.getNextValue();
+
+                if (stereo)
+                {
+                    const float mid  = (dataL[i] + dataR[i]) * 0.5f;
+                    const float side = (dataL[i] - dataR[i]) * 0.5f * width;
+                    const float gainL = pan > 0.0f ? 1.0f - pan : 1.0f;
+                    const float gainR = pan < 0.0f ? 1.0f + pan : 1.0f;
+                    dataL[i] = (mid + side) * gainL * polarity;
+                    dataR[i] = (mid - side) * gainR * polarity;
+                }
+                else
+                {
+                    dataL[i] *= polarity;
+                }
+            }
+
+            // Remaining (surround) channels: polarity only
+            for (int ch = 2; ch < numCh; ++ch)
+                if (smoothedPolarity.getCurrentValue() < 0.0f || smoothedPolarity.isSmoothing())
+                    juce::FloatVectorOperations::multiply (mainBuffer.getWritePointer (ch),
+                                                           smoothedPolarity.getCurrentValue(), ns);
+        }
     }
 
     // Capture post-EQ spectrum

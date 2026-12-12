@@ -307,3 +307,85 @@ public:
 };
 
 static ProcessorTests processorTests;
+
+class OutputStageTests : public juce::UnitTest
+{
+public:
+    OutputStageTests() : juce::UnitTest ("Output stage", "AdvancedEQ") {}
+
+    void runTest() override
+    {
+        constexpr double sr = 48000.0;
+
+        beginTest ("Output pan is applied (was a dead parameter)");
+        {
+            AdvancedEQProcessor p;
+            p.prepareToPlay (sr, 512);
+            setParam (p, ParamIDs::kOutputPan, 0.5f);
+            juce::AudioBuffer<float> b (2, 512);
+            juce::MidiBuffer midi;
+            int64_t phase = 0;
+            for (int k = 0; k < 20; ++k)
+            {
+                fillSine (b, 1000.0, sr, phase);
+                p.processBlock (b, midi);
+            }
+            auto l = TestHelpers::rmsDb (b.getReadPointer (0), 512);
+            auto r = TestHelpers::rmsDb (b.getReadPointer (1), 512);
+            expectWithinAbsoluteError (r - l, 6.02, 0.1);
+        }
+
+        beginTest ("Width / polarity changes are smoothed (no step discontinuity)");
+        {
+            AdvancedEQProcessor p;
+            p.prepareToPlay (sr, 256);
+            juce::AudioBuffer<float> b (2, 256);
+            juce::MidiBuffer midi;
+            // DC-ish input: constant 0.5 on L, 0 on R
+            auto run = [&]
+            {
+                for (int i = 0; i < 256; ++i) { b.setSample (0, i, 0.5f); b.setSample (1, i, 0.0f); }
+                p.processBlock (b, midi);
+            };
+            run();
+            float last = b.getSample (0, 255);
+            setParam (p, ParamIDs::kPhaseInvert, 1.0f);
+            run();
+            float maxStep = std::abs (b.getSample (0, 0) - last);
+            for (int i = 1; i < 256; ++i)
+                maxStep = std::max (maxStep, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+            expect (maxStep < 0.05f, "polarity flip step " + juce::String (maxStep));
+        }
+
+        beginTest ("Activating a band does not sweep from stale settings");
+        {
+            AdvancedEQProcessor p;
+            p.prepareToPlay (sr, 512);
+            // Configure while inactive, then activate: the first block should
+            // already have the full gain at 100 Hz (no sweep from 1 kHz).
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kFrequency), 100.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kGain), 12.0f);
+            juce::AudioBuffer<float> warm (2, 512);
+            juce::MidiBuffer midi;
+            warm.clear();
+            p.processBlock (warm, midi);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kActive), 1.0f);
+            juce::AudioBuffer<float> b (2, 512);
+            int64_t phase = 0;
+            fillSine (b, 100.0, sr, phase);
+            juce::AudioBuffer<float> ref;
+            ref.makeCopyOf (b);
+            p.processBlock (b, midi);
+
+            CascadedFilter f;
+            f.prepare (sr);
+            f.setParameters (FilterType::Bell, 100.0, 1.0, 12.0, 12);
+            float maxErr = 0.0f;
+            for (int i = 0; i < 512; ++i)
+                maxErr = std::max (maxErr, std::abs (f.processSample (ref.getSample (0, i)) - b.getSample (0, i)));
+            expect (maxErr < 1.0e-3f, "first block after activation deviates by " + juce::String (maxErr));
+        }
+    }
+};
+
+static OutputStageTests outputStageTests;

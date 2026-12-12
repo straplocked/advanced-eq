@@ -138,6 +138,17 @@ void EqBand::updateParameters (const BandParameters& params)
     if (params.stereoPlacement != stereoPlacement && active)
         reset();
 
+    // Band switched on: start from clean filter state at the new settings
+    // instead of stale state from when it was last active and a 20 ms sweep
+    // from old smoothed values (e.g. 1 kHz default -> new frequency).
+    if (params.active && ! active)
+    {
+        reset();
+        smoothedFreq.setCurrentAndTargetValue (params.frequency);
+        smoothedGain.setCurrentAndTargetValue (params.gain);
+        smoothedQ.setCurrentAndTargetValue (params.q);
+    }
+
     currentParams = params;
     active = params.active;
     filterType = params.type;
