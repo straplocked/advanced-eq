@@ -73,19 +73,31 @@ void SVFFilter::updateCoefficients()
                 m0 = 1.0; m1 = 0.0; m2 = -1.0;
                 break;
 
+            // First-order shelves: H = 1 + (A^2 - 1) * LP(w). The pole/zero pair
+            // sits at w and A^2 * w, so the half-gain (geometric mean) point is
+            // at A * w. Scale g so that point lands on the user frequency,
+            // matching the second-order shelves and Pro-Q's shelf convention.
             case FilterType::LowShelf:
             {
-                double sqrtA = std::sqrt (A);
-                g = std::tan (kPi * frequency / currentSampleRate) * sqrtA;
+                g = std::tan (kPi * frequency / currentSampleRate) / A;
                 m0 = 1.0; m1 = 0.0; m2 = (A * A - 1.0);
                 break;
             }
 
             case FilterType::HighShelf:
             {
-                double sqrtA = std::sqrt (A);
-                g = std::tan (kPi * frequency / currentSampleRate) / sqrtA;
+                g = std::tan (kPi * frequency / currentSampleRate) * A;
                 m0 = A * A; m1 = 0.0; m2 = (1.0 - A * A);
+                break;
+            }
+
+            // First-order tilt: high shelf normalised by 1/A so the response
+            // goes from -gain/2 (lows) to +gain/2 (highs), 0 dB at the pivot.
+            case FilterType::TiltShelf:
+            case FilterType::FlatTilt:
+            {
+                g = std::tan (kPi * frequency / currentSampleRate) * A;
+                m0 = A; m1 = 0.0; m2 = (1.0 - A * A) / A;
                 break;
             }
 
@@ -122,6 +134,8 @@ void SVFFilter::updateCoefficients()
             break;
 
         case FilterType::LowShelf:
+            // Simper: g = tan(w/2) / sqrt(A) puts the half-gain point at fc
+            g = std::tan (kPi * frequency / currentSampleRate) / std::sqrt (A);
             k = 1.0 / q;
             a1 = 1.0 / (1.0 + g * (g + k));
             a2 = g * a1;
@@ -132,6 +146,8 @@ void SVFFilter::updateCoefficients()
             break;
 
         case FilterType::HighShelf:
+            // Simper: g = tan(w/2) * sqrt(A) puts the half-gain point at fc
+            g = std::tan (kPi * frequency / currentSampleRate) * std::sqrt (A);
             k = 1.0 / q;
             a1 = 1.0 / (1.0 + g * (g + k));
             a2 = g * a1;
@@ -160,41 +176,29 @@ void SVFFilter::updateCoefficients()
             break;
 
         case FilterType::BandPass:
+            // k * v1 is the constant-peak-gain (0 dB at fc) band pass;
+            // v1 alone peaks at +Q dB, which made solo/band-pass level depend on Q.
             m0 = 0.0;
-            m1 = 1.0;
+            m1 = k;
             m2 = 0.0;
             break;
 
         case FilterType::TiltShelf:
+        case FilterType::FlatTilt:
         {
-            // Second-order tilt shelf: steep transition at crossover, flat at extremes
-            double sqrtA = std::sqrt (A);
+            // Second-order tilt: a high shelf of the full gain scaled by 1/A,
+            // giving -gain/2 below and +gain/2 above the pivot frequency.
+            // (Flat Tilt is normally built by CascadedFilter from first-order
+            // tilt sections; this case only covers direct SVF use.)
+            g = std::tan (kPi * frequency / currentSampleRate) * std::sqrt (A);
             k = 1.0 / q;
-            g = std::tan (kPi * frequency / currentSampleRate) / sqrtA;
             a1 = 1.0 / (1.0 + g * (g + k));
             a2 = g * a1;
             a3 = g * a2;
-            m0 = 1.0;
-            m1 = k * (A - 1.0);
-            m2 = (A * A - 1.0);
+            m0 = A;
+            m1 = k * (1.0 - A);
+            m2 = (1.0 - A * A) / A;
             break;
-        }
-
-        case FilterType::FlatTilt:
-        {
-            // Flat tilt: gradual first-order tilt across entire spectrum
-            // Uses first-order mode for a gentle constant-slope response
-            // crossing 0 dB at the specified frequency
-            isFirstOrder = true;
-            g = std::tan (kPi * frequency / currentSampleRate);
-            k = 0.0;
-            a1 = 0.0;
-            a2 = 0.0;
-            a3 = 0.0;
-            m0 = 1.0;
-            m1 = 0.0;
-            m2 = (A * A - 1.0);
-            return;
         }
 
         case FilterType::AllPass:

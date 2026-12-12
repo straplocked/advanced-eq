@@ -15,6 +15,7 @@
 #include <memory>
 
 static constexpr double kPi = 3.14159265358979323846;
+static constexpr double kFlatTiltSpacingOct = 1.25;
 
 void CascadedFilter::prepare (double sr)
 {
@@ -44,13 +45,31 @@ void CascadedFilter::setParameters (FilterType type, double freq, double Q,
         case FilterType::Notch:
         case FilterType::BandPass:
         case FilterType::TiltShelf:
-        case FilterType::FlatTilt:
         case FilterType::AllPass:
         {
             // These types always use a single section (slope doesn't apply)
             numActiveSections = 1;
             sections[0].setFirstOrder (false);
             sections[0].setParameters (type, freq, Q, gainDB);
+            break;
+        }
+
+        case FilterType::FlatTilt:
+        {
+            // Flat tilt: a near-constant dB/oct slope through the pivot,
+            // built from kMaxSections first-order tilt shelves spaced
+            // kFlatTiltSpacingOct octaves apart and centred on the pivot.
+            // Response runs from -gain/2 (far lows) to +gain/2 (far highs),
+            // i.e. about gain / (kMaxSections * spacing) dB per octave.
+            numActiveSections = kMaxSections;
+            const double perSectionGain = gainDB / kMaxSections;
+            for (int i = 0; i < kMaxSections; ++i)
+            {
+                const double octaves = kFlatTiltSpacingOct * ((double) i - 0.5 * (kMaxSections - 1));
+                sections[(size_t) i].setFirstOrder (true);
+                sections[(size_t) i].setParameters (FilterType::TiltShelf, freq * std::pow (2.0, octaves),
+                                                    0.7071, perSectionGain);
+            }
             break;
         }
 
