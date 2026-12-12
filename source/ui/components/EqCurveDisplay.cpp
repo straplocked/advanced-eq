@@ -137,8 +137,13 @@ void EqCurveDisplay::timerCallback()
                 visualiserPre.pushFrame (spectrumAnalyzerPre.getSmoothedMagnitudes().data(),
                                          spectrumAnalyzerPre.getNumPoints());
             if (spectrumAnalyzerPost.update (processor.getFFTProcessorPost(), w, h))
+            {
+                auto& fft = processor.getFFTProcessorPost();
                 visualiserPost.pushFrame (spectrumAnalyzerPost.getSmoothedMagnitudes().data(),
                                           spectrumAnalyzerPost.getNumPoints());
+                visualiserPost.pushRawBins (fft.getMagnitudeBuffer().getReadPointer(), fft.getNumBins(),
+                                            (float) (fft.getSampleRate() / (double) fft.getCurrentFFTSize()));
+            }
         }
     }
 
