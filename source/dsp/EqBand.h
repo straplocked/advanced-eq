@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CascadedFilter.h"
+#include "SVFFilter.h"
 #include "FilterTypes.h"
 #include "EnvelopeFollower.h"
 #include "DynamicProcessor.h"
@@ -106,6 +107,20 @@ private:
     DynamicProcessor& dynamicProcR = dynamicProcs[1];
     bool dynamicEnabled = false;
     std::atomic<float> dynamicGainReduction { 0.0f };
+
+    // Band-limited sidechain filter for the dynamic detector
+    std::array<SVFFilter, kMaxChannels> detectors;
+    FilterType detectorType = FilterType::BandPass;
+    float detectorFreq = -1.0f;
+    double detectorQ = 1.0;
+    bool detectorBroadband = false;
+    void configureDetector (const BandParameters& p);
+    float detectorInput (int ch, float x)
+    {
+        return detectorBroadband ? x : detectors[(size_t) ch].processSample (x);
+    }
+
+    static constexpr int kCoeffUpdateInterval = 4;
 
 
     // Spectral dynamics

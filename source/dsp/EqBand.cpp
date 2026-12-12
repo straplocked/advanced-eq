@@ -22,10 +22,48 @@ void EqBand::prepare (double sr, int maxBlockSize)
         e.prepare (sr);
     for (auto& d : dynamicProcs)
         d.prepare (sr);
+    for (auto& d : detectors)
+        d.prepare (sr);
+    detectorFreq = -1.0f; // force re-configuration at the new rate
+    if (dynamicEnabled)
+        configureDetector (currentParams);
     // Allocate for the largest oversampled block (4x) up front so the
     // oversampling factor can change later without allocating.
     for (auto& sp : spectralProcs)
         sp.prepare (sr, maxBlockSize * 4);
+}
+
+void EqBand::configureDetector (const BandParameters& p)
+{
+    // Band-limit the dynamic detector to the band's region, as Pro-Q does,
+    // so e.g. a 5 kHz de-ess band does not react to the kick drum.
+    FilterType detType = FilterType::BandPass;
+    double detQ = juce::jlimit (0.5, 8.0, (double) p.q);
+    detectorBroadband = false;
+
+    switch (p.type)
+    {
+        case FilterType::LowShelf:
+        case FilterType::HighPass:   detType = FilterType::LowPass;  detQ = 0.7071; break;
+        case FilterType::HighShelf:
+        case FilterType::LowPass:    detType = FilterType::HighPass; detQ = 0.7071; break;
+        case FilterType::TiltShelf:
+        case FilterType::FlatTilt:   detectorBroadband = true; break;
+        default: break;
+    }
+
+    if (detectorBroadband)
+        return;
+
+    if (detType == detectorType && p.frequency == detectorFreq && detQ == detectorQ)
+        return;
+
+    detectorType = detType;
+    detectorFreq = p.frequency;
+    detectorQ = detQ;
+
+    for (auto& d : detectors)
+        d.setParameters (detType, p.frequency, detQ, 0.0);
 }
 
 void EqBand::setProcessingRate (double sr)
@@ -43,6 +81,11 @@ void EqBand::setProcessingRate (double sr)
         e.prepare (sr);
     for (auto& d : dynamicProcs)
         d.prepare (sr);
+    for (auto& d : detectors)
+        d.prepare (sr);
+    detectorFreq = -1.0f; // force re-configuration at the new rate
+    if (dynamicEnabled)
+        configureDetector (currentParams);
     for (auto& sp : spectralProcs)
         sp.setSampleRate (sr);
 
@@ -60,6 +103,8 @@ void EqBand::reset()
     for (auto& e : envFollowers)
         e.reset();
     for (auto& d : dynamicProcs)
+        d.reset();
+    for (auto& d : detectors)
         d.reset();
     for (auto& sp : spectralProcs)
         sp.reset();
@@ -102,6 +147,8 @@ void EqBand::updateParameters (const BandParameters& params)
     dynamicEnabled = params.dynamicEnabled;
     if (dynamicEnabled)
     {
+        configureDetector (params);
+
         for (auto& e : envFollowers)
         {
             e.setAttack (params.dynamicAttack);
@@ -164,6 +211,9 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
     {
         for (int i = 0; i < numSamples; ++i)
         {
+            // Recompute coefficients every kCoeffUpdateInterval samples
+            // (tan/pow per section per channel was done every sample).
+            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
             float freq = smoothedFreq.getNextValue();
             float gain = smoothedGain.getNextValue();
             float q = smoothedQ.getNextValue();
@@ -178,21 +228,21 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
                 float dynGainSum = 0.0f;
                 for (int ch = 0; ch < numChannels; ++ch)
                 {
-                    float env = envFollowers[ch].processSample (buffer.getReadPointer (ch)[i]);
+                    float env = envFollowers[ch].processSample (detectorInput (ch, buffer.getReadPointer (ch)[i]));
                     dynGainSum += dynamicProcs[ch].computeGainDB (env);
                 }
                 float dynGainAvg = dynGainSum / (float) numChannels;
                 float modulatedGain = gain + dynGainAvg;
 
                 for (int ch = 0; ch < numChannels; ++ch)
-                    filters[ch].setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
+                    if (updateCoeffs) filters[ch].setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
 
                 dynamicGainReduction.store (dynGainAvg, std::memory_order_relaxed);
             }
             else
             {
                 for (int ch = 0; ch < numChannels; ++ch)
-                    filters[ch].setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
+                    if (updateCoeffs) filters[ch].setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
             }
 
             for (int ch = 0; ch < numChannels; ++ch)
@@ -222,6 +272,9 @@ void EqBand::processSingleChannel (float* channelData, int numSamples)
     {
         for (int i = 0; i < numSamples; ++i)
         {
+            // Recompute coefficients every kCoeffUpdateInterval samples
+            // (tan/pow per section per channel was done every sample).
+            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
             float freq = smoothedFreq.getNextValue();
             float gain = smoothedGain.getNextValue();
             float q = smoothedQ.getNextValue();
@@ -231,16 +284,16 @@ void EqBand::processSingleChannel (float* channelData, int numSamples)
 
             if (dynamicEnabled)
             {
-                float env = envFollowerL.processSample (channelData[i]);
+                float env = envFollowerL.processSample (detectorInput (0, channelData[i]));
                 float dynGain = dynamicProcL.computeGainDB (env);
                 float modulatedGain = gain + dynGain;
 
-                filterL.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
+                if (updateCoeffs) filterL.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
                 dynamicGainReduction.store (dynGain, std::memory_order_relaxed);
             }
             else
             {
-                filterL.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
+                if (updateCoeffs) filterL.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
             }
 
             channelData[i] = filterL.processSample (channelData[i]);
@@ -269,6 +322,9 @@ void EqBand::processChannel (float* channelData, int numSamples, int channelInde
 
         for (int i = 0; i < numSamples; ++i)
         {
+            // Recompute coefficients every kCoeffUpdateInterval samples
+            // (tan/pow per section per channel was done every sample).
+            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
             float freq = smoothedFreq.getNextValue();
             float gain = smoothedGain.getNextValue();
             float q = smoothedQ.getNextValue();
@@ -278,15 +334,15 @@ void EqBand::processChannel (float* channelData, int numSamples, int channelInde
 
             if (dynamicEnabled)
             {
-                float env = envFollower.processSample (channelData[i]);
+                float env = envFollower.processSample (detectorInput (channelIndex, channelData[i]));
                 float dynGain = dynamicProc.computeGainDB (env);
                 float modulatedGain = gain + dynGain;
-                filter.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
+                if (updateCoeffs) filter.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
                 dynamicGainReduction.store (dynGain, std::memory_order_relaxed);
             }
             else
             {
-                filter.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
+                if (updateCoeffs) filter.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
             }
 
             channelData[i] = filter.processSample (channelData[i]);
