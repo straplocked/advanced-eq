@@ -389,3 +389,73 @@ public:
 };
 
 static OutputStageTests outputStageTests;
+
+class SpectralDynamicsTests : public juce::UnitTest
+{
+public:
+    SpectralDynamicsTests() : juce::UnitTest ("Spectral dynamics", "AdvancedEQ") {}
+
+    void runTest() override
+    {
+        constexpr double sr = 48000.0;
+
+        auto makeSpectral = [] (AdvancedEQProcessor& p)
+        {
+            p.prepareToPlay (sr, 512);
+            setBand (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralThresh), -40.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralRange), -12.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralRatio), 20.0f);
+        };
+
+        beginTest ("Spectral band only acts in its own region");
+        {
+            AdvancedEQProcessor p;
+            makeSpectral (p);
+            auto low = runSine (p, 100.0, sr, 512, 1.0, 2, 0.5f);
+            expectWithinAbsoluteError (low, 0.0, 0.5, "100 Hz must pass a 5 kHz spectral band");
+        }
+        {
+            AdvancedEQProcessor p;
+            makeSpectral (p);
+            auto hi = runSine (p, 5000.0, sr, 512, 1.0, 2, 0.5f);
+            expect (hi < -6.0, "5 kHz should be reduced, got " + juce::String (hi));
+        }
+
+        beginTest ("Spectral band latency is reported and matches the audio");
+        {
+            AdvancedEQProcessor p;
+            p.prepareToPlay (sr, 512);
+            setBand (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralThresh), 0.0f);
+            juce::AudioBuffer<float> b (2, 512);
+            juce::MidiBuffer midi;
+            b.clear();
+            p.processBlock (b, midi);   // apply params
+            const int lat = p.getLatencySamples();
+            expect (lat > 0, "spectral latency should be reported");
+
+            int peakAt = -1;
+            float peak = 0.0f;
+            for (int blk = 0; blk < 12; ++blk)
+            {
+                b.clear();
+                if (blk == 0)
+                    b.setSample (0, 0, 0.5f);
+                p.processBlock (b, midi);
+                for (int i = 0; i < 512; ++i)
+                    if (std::abs (b.getSample (0, i)) > peak)
+                    {
+                        peak = std::abs (b.getSample (0, i));
+                        peakAt = blk * 512 + i;
+                    }
+            }
+            expectEquals (peakAt, lat);
+            expectWithinAbsoluteError (peak, 0.5f, 0.05f);
+        }
+    }
+};
+
+static SpectralDynamicsTests spectralDynamicsTests;

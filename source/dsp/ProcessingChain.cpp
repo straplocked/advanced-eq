@@ -167,12 +167,19 @@ int ProcessingChain::getLatencyInSamples() const
     if (currentProcessingMode == 2)
         return linearPhaseEngine.getLatencyInSamples();
 
-    // IIR mode: oversampling latency only
+    // IIR mode: oversampling latency plus any spectral-dynamics bands
+    // (each STFT band in the stereo pass delays the signal; they run at the
+    // oversampled rate, so convert back to host samples).
+    int spectral = 0;
+    for (const auto& band : bands)
+        spectral += band.getLatencyInSamples();
+    spectral = (int) std::ceil ((double) spectral / (double) (1 << currentOversamplingIndex));
+
     if (currentOversamplingIndex == 1 && oversampler2x)
-        return (int) oversampler2x->getLatencyInSamples();
+        return (int) oversampler2x->getLatencyInSamples() + spectral;
     if (currentOversamplingIndex == 2 && oversampler4x)
-        return (int) oversampler4x->getLatencyInSamples();
-    return 0;
+        return (int) oversampler4x->getLatencyInSamples() + spectral;
+    return spectral;
 }
 
 void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)

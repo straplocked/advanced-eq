@@ -65,6 +65,13 @@ public:
                                int numPoints) const;
 
     bool isActive() const { return active; }
+
+    /** Latency this band adds to the stereo pass (spectral dynamics only). */
+    int getLatencyInSamples() const
+    {
+        return (active && spectralEnabled && stereoPlacement == StereoPlacement::Stereo)
+                   ? spectralProcs[0].getLatencyInSamples() : 0;
+    }
     FilterType getFilterType() const { return filterType; }
     StereoPlacement getStereoPlacement() const { return stereoPlacement; }
     const BandParameters& getCurrentParams() const { return currentParams; }

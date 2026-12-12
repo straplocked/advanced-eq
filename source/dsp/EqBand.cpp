@@ -129,7 +129,11 @@ void EqBand::setSpectralDynamics (bool enabled, float threshold, float range, fl
     spectralRatio = ratio;
 
     for (auto& sp : spectralProcs)
+    {
         sp.setParameters (threshold, range, ratio);
+        if (enabled)
+            sp.setBandRegion (currentParams.type, currentParams.frequency, currentParams.q);
+    }
 }
 
 void EqBand::updateParameters (const BandParameters& params)
@@ -204,13 +208,14 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
     if (! active)
         return;
 
-    // Spectral dynamics path: use STFT overlap-add instead of IIR cascade
+    // Spectral dynamics: STFT per-bin dynamics confined to the band's
+    // region, followed by the band's normal (static) filter. Previously
+    // this replaced the band filter entirely and compressed every bin.
     if (spectralEnabled)
     {
         int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
         for (int ch = 0; ch < numChannels; ++ch)
-            spectralProcs[ch].process (buffer.getWritePointer (ch), numSamples);
-        return;
+            spectralProcs[(size_t) ch].process (buffer.getWritePointer (ch), numSamples);
     }
 
     bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing();
