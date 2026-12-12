@@ -128,6 +128,7 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     }
     else
     {
+        curveDisplay.setGLTargetComponent (this);
         openGLContext.setRenderer (curveDisplay.getGLRenderer());
         openGLContext.setComponentPaintingEnabled (true);
         openGLContext.setContinuousRepainting (false);
@@ -166,7 +167,7 @@ void AdvancedEQEditor::fallBackToSoftwareRendering()
     openGLContext.detach();
     openGLActive = false;
     curveDisplay.setUseOpenGL (false);
-    curveDisplay.repaint();
+    repaint();   // the editor background now has to cover the curve area again
 }
 
 AdvancedEQEditor::~AdvancedEQEditor()
@@ -181,6 +182,13 @@ AdvancedEQEditor::~AdvancedEQEditor()
 
 void AdvancedEQEditor::paint (juce::Graphics& g)
 {
+    // With OpenGL active, JUCE composites this component tree *on top of*
+    // the GL frame. An opaque fill over the curve area would hide everything
+    // the GL renderer draws there (grid, EQ curves and the spectrum
+    // analyser), so leave that region transparent while GL is in use.
+    if (openGLActive && curveDisplay.isUsingOpenGL())
+        g.excludeClipRegion (curveDisplay.getBounds());
+
     g.fillAll (ColourPalette::background());
 }
 

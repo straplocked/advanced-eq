@@ -23,6 +23,7 @@
 #include "../../dsp/SVFFilter.h"
 #include "../../dsp/CascadedFilter.h"
 #include "../../analyzer/SpectrumAnalyzer.h"
+#include "../../analyzer/PfsSpectrumVisualiser.h"
 #include "../LookAndFeel/ColourPalette.h"
 #include "CurveDisplayRenderer.h"
 #include "GraphGestures.h"
@@ -133,6 +134,10 @@ public:
      */
     CurveDisplayRenderer* getGLRenderer() { return glRenderer.get(); }
 
+    /** @brief Sets the component the OpenGLContext is attached to (the editor).
+     *  The GL viewport is computed relative to it on the message thread. */
+    void setGLTargetComponent (juce::Component* target) { glTarget = target; }
+
     /** @brief Chooses between GPU and software rendering for this display.
      *
      *  The editor calls this with false when an OpenGL context could not be
@@ -148,7 +153,7 @@ public:
     /** @brief Freezes or unfreezes the spectrum analyzer display.
      *  @param frozen True to freeze the analyzer, false to resume real-time updates.
      */
-    void setAnalyzerFrozen (bool frozen) { analyzerFrozen = frozen; }
+    void setAnalyzerFrozen (bool frozen) { analyzerFrozen = frozen; updateFreezeState(); }
 
     /** @brief Returns whether the spectrum analyzer is currently frozen.
      *  @return True if frozen, false otherwise.
@@ -292,7 +297,6 @@ private:
     void drawCompositeCurve (juce::Graphics& g);
     void drawPerChannelCompositeCurves (juce::Graphics& g);
     void drawBandHandles (juce::Graphics& g);
-    void drawSpectrum (juce::Graphics& g, const SpectrumAnalyzer& analyzer, juce::Colour colour);
     void drawTooltip (juce::Graphics& g);
 
     // Interaction helpers
@@ -314,10 +318,20 @@ private:
     // Spectrum analyzers (pre and post EQ)
     SpectrumAnalyzer spectrumAnalyzerPre;
     SpectrumAnalyzer spectrumAnalyzerPost;
-    bool analyzerFrozen = false;
+    bool analyzerFrozen = false;     // Freeze button
+    bool spectrumGrabHeld = false;   // mouse held on empty space (hold-to-capture)
+    void updateFreezeState();
+
+    // House-style spectrum visuals (trails, peak hold, hold-to-capture labels)
+    pfs::SpectrumVisualiser visualiserPre;
+    pfs::SpectrumVisualiser visualiserPost;
+    pfs::SpectrumVisualiser::Style preStyle() const;
+    pfs::SpectrumVisualiser::Style postStyle() const;
+    float frequencyForDisplayPoint (int index) const;
 
     // OpenGL rendering
     std::unique_ptr<CurveDisplayRenderer> glRenderer;
+    juce::Component::SafePointer<juce::Component> glTarget;
     bool useOpenGL = true;
 
     void prepareGLData();
