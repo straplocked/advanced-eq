@@ -8,13 +8,14 @@
 #include "MidiLearnHelper.h"
 #include "../../utils/FrequencyUtils.h"
 #include "../../utils/Constants.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     : processor (p)
 {
     // Band label (colour dot + number)
     bandLabel.setJustificationType (juce::Justification::centred);
-    bandLabel.setFont (14.0f);
+    bandLabel.setFont (Fonts::getBody (14.0f));
     bandLabel.setColour (juce::Label::textColourId, ColourPalette::textBright());
     addChildComponent (bandLabel);
 
@@ -56,7 +57,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     auto setupLabel = [] (juce::Label& label)
     {
         label.setJustificationType (juce::Justification::centred);
-        label.setFont (11.0f);
+        label.setFont (Fonts::getBody (11.0f));
         label.setColour (juce::Label::textColourId, ColourPalette::axisText());
     };
 
@@ -130,7 +131,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     {
         label.setText (text, juce::dontSendNotification);
         label.setJustificationType (juce::Justification::centred);
-        label.setFont (10.0f);
+        label.setFont (Fonts::getBody (10.0f));
         label.setColour (juce::Label::textColourId, ColourPalette::textDim());
     };
 
@@ -548,7 +549,7 @@ void BottomControlStrip::paint (juce::Graphics& g)
         // Show help text when no band selected (band controls zone only)
         auto bandZone = getLocalBounds().withBottom ((int) sepY);
         g.setColour (ColourPalette::textDim());
-        g.setFont (12.0f);
+        g.setFont (Fonts::getBody (12.0f));
         g.drawText ("Click to add band  |  Drag to adjust  |  Scroll for Q  |  Press ? on the graph for all shortcuts",
                      bandZone, juce::Justification::centred, false);
     }

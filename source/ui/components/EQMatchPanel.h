@@ -9,6 +9,7 @@
 #include "../../PluginProcessor.h"
 #include "../../dsp/EQMatcher.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 /**
  * EQ Match panel overlay.
@@ -57,7 +58,7 @@ public:
         addAndMakeVisible (closeButton);
 
         statusLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
-        statusLabel.setFont (12.0f);
+        statusLabel.setFont (Fonts::getBody (12.0f));
         statusLabel.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (statusLabel);
 
@@ -81,7 +82,7 @@ public:
         g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
 
         // Title
-        g.setFont (14.0f);
+        g.setFont (Fonts::getBody (14.0f));
         g.setColour (ColourPalette::textBright());
         g.drawText ("EQ Match", bounds.removeFromTop (24).reduced (8, 0),
                      juce::Justification::centredLeft, false);

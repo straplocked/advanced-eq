@@ -8,6 +8,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../../PluginProcessor.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 class LevelMeter : public juce::Component,
                     public juce::Timer
@@ -39,7 +40,7 @@ public:
 
         // Labels
         g.setColour (ColourPalette::axisText());
-        g.setFont (9.0f);
+        g.setFont (Fonts::getBody (9.0f));
         g.drawText ("L", (int) barInset, (int) h - 10, (int) barWidth, 10,
                      juce::Justification::centred, false);
         g.drawText ("R", (int) (barInset + barWidth + 1.0f), (int) h - 10, (int) barWidth, 10,

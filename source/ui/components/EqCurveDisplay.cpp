@@ -79,7 +79,7 @@ void EqCurveDisplay::drawRangeButtons (juce::Graphics& g)
     static const char* labels[] = { "3", "6", "12", "30" };
     static const DisplayRange ranges[] = { dB3, dB6, dB12, dB30 };
 
-    g.setFont (11.0f);
+    g.setFont (Fonts::getBody (11.0f));
     for (int i = 0; i < 4; ++i)
     {
         auto rect = getRangeButtonRect (i);
@@ -464,7 +464,7 @@ void EqCurveDisplay::drawGrid (juce::Graphics& g)
 void EqCurveDisplay::drawFrequencyLabels (juce::Graphics& g)
 {
     g.setColour (ColourPalette::axisText());
-    g.setFont (12.0f);
+    g.setFont (Fonts::getBody (12.0f));
 
     static const float labelFreqs[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
     static const char* labels[] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
@@ -481,7 +481,7 @@ void EqCurveDisplay::drawFrequencyLabels (juce::Graphics& g)
 void EqCurveDisplay::drawGainLabels (juce::Graphics& g)
 {
     g.setColour (ColourPalette::axisText());
-    g.setFont (11.0f);
+    g.setFont (Fonts::getBody (11.0f));
 
     float step = getGridStep();
     for (float db = displayMinDB + step; db < displayMaxDB; db += step)
@@ -897,7 +897,7 @@ void EqCurveDisplay::drawTooltip (juce::Graphics& g)
     g.drawRoundedRectangle (tooltipBounds, 4.0f, 0.5f);
 
     g.setColour (ColourPalette::textBright());
-    g.setFont (12.0f);
+    g.setFont (Fonts::getBody (12.0f));
     g.drawText (text, tooltipBounds, juce::Justification::centred, false);
 }
 
@@ -1922,7 +1922,7 @@ void EqCurveDisplay::openValueEditor (int band, int field)
         valueEditor = std::make_unique<ValueEntryEditor>();
         valueEditor->setJustification (juce::Justification::centred);
         valueEditor->setSelectAllWhenFocused (true);
-        valueEditor->setFont (juce::Font (juce::FontOptions (13.0f)));
+        valueEditor->setFont (Fonts::getMono (13.0f));
         valueEditor->setColour (juce::TextEditor::backgroundColourId, ColourPalette::controlBar().withAlpha (0.97f));
         valueEditor->setColour (juce::TextEditor::textColourId, ColourPalette::textBright());
         valueEditor->setColour (juce::TextEditor::outlineColourId, ColourPalette::bandColour (band));
@@ -2541,7 +2541,7 @@ void EqCurveDisplay::drawModifierHint (juce::Graphics& g)
         text = "Drag: freq/gain   Wheel: Q   " + kCmd + ": Q/gain   " + kAlt + ": lock/range   "
              "Shift: fine   Double-click: type values   ?: all shortcuts";
 
-    g.setFont (11.0f);
+    g.setFont (Fonts::getBody (11.0f));
     const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 14.0f;
     auto r = juce::Rectangle<float> (8.0f, (float) getHeight() - 38.0f, tw, 17.0f);
     g.setColour (ColourPalette::controlBar().withAlpha (0.85f));
@@ -2595,7 +2595,7 @@ void EqCurveDisplay::drawShortcutSheet (juce::Graphics& g)
     g.setColour (ColourPalette::textBright());
     g.setFont (Fonts::getBold (15.0f));
     g.drawText ("Mouse & keyboard", inner.removeFromTop (22.0f), juce::Justification::centredLeft, false);
-    g.setFont (11.0f);
+    g.setFont (Fonts::getBody (11.0f));
     g.setColour (ColourPalette::axisText());
     g.drawText ("Click anywhere or press Esc to close", inner.removeFromTop (16.0f), juce::Justification::centredLeft, false);
     inner.removeFromTop (6.0f);
@@ -2610,7 +2610,7 @@ void EqCurveDisplay::drawShortcutSheet (juce::Graphics& g)
         g.setColour (ColourPalette::compositeCurve());
         g.setFont (Fonts::getBold (12.0f));
         g.drawText (title, col.removeFromTop (rowH + 2.0f), juce::Justification::centredLeft, false);
-        g.setFont (11.5f);
+        g.setFont (Fonts::getBody (11.5f));
         for (auto& r : rows)
         {
             auto line = col.removeFromTop (rowH);
@@ -2642,7 +2642,7 @@ void EqCurveDisplay::drawInteractionOverlays (juce::Graphics& g)
     {
         static const char* names[] = { "Frequency", "Gain", "Q" };
         auto r = valueEditor->getBounds().toFloat().translated (0.0f, -14.0f).withHeight (13.0f);
-        g.setFont (10.5f);
+        g.setFont (Fonts::getBody (10.5f));
         g.setColour (ColourPalette::textBright().withAlpha (0.85f));
         g.drawText (juce::String (names[valueEditField]) + "  (Tab: next)", r.expanded (30.0f, 0.0f),
                     juce::Justification::centred, false);
