@@ -9,6 +9,7 @@
 #include "../../utils/FrequencyUtils.h"
 #include "../../utils/MathUtils.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 class PianoOverlay : public juce::Component
 {
@@ -40,7 +41,7 @@ public:
             // Draw note name
             juce::String noteName = "C" + juce::String (octave);
             g.setColour (ColourPalette::axisText().withAlpha (0.6f));
-            g.setFont (10.0f);
+            g.setFont (Fonts::getBody (10.0f));
             g.drawText (noteName, (int) x - 10, (int) h - 14, 20, 12,
                         juce::Justification::centred, false);
         }

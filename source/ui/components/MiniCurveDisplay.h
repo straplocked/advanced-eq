@@ -9,6 +9,7 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include <array>
 #include <cmath>
+#include "ui/LookAndFeel/Fonts.h"
 
 /**
  * Miniature EQ curve thumbnail for instance list panel.
@@ -73,7 +74,7 @@ public:
 
         // Instance name
         g.setColour (ColourPalette::textBright());
-        g.setFont (11.0f);
+        g.setFont (Fonts::getBody (11.0f));
         g.drawText (instanceName, bounds.reduced (4.0f, 2.0f).removeFromTop (12),
                      juce::Justification::centredLeft);
     }
