@@ -47,6 +47,7 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
       instanceList (p.getInstanceRegistry()),
       midiMappingsPanel (p.getMidiLearnManager())
 {
+    processorRef.editorOpened();
     setLookAndFeel (&lookAndFeel);
 
     addAndMakeVisible (headerToolbar);
@@ -172,6 +173,7 @@ void AdvancedEQEditor::fallBackToSoftwareRendering()
 
 AdvancedEQEditor::~AdvancedEQEditor()
 {
+    processorRef.editorClosed();
     stopTimer();
 
     if (openGLActive)

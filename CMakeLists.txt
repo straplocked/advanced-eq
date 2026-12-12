@@ -119,7 +119,7 @@ target_compile_definitions(AdvancedEQ
 
 # --- Fast math for DSP performance ---
 if(NOT MSVC)
-    target_compile_options(AdvancedEQ PRIVATE -ffast-math)
+    target_compile_options(AdvancedEQ PRIVATE -ffast-math -fno-finite-math-only)
 else()
     target_compile_options(AdvancedEQ PRIVATE /fp:fast)
 endif()

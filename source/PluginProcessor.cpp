@@ -262,7 +262,8 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     }
 
     // Capture pre-EQ spectrum
-    bool analyzerOn = rawAnalyzerOn->load() >= 0.5f;
+    // Analyzer FFTs only run while an editor is open (no CPU for closed instances).
+    bool analyzerOn = rawAnalyzerOn->load() >= 0.5f && isEditorOpen();
     if (analyzerOn)
         fftProcessorPre.pushSamples (mainBuffer, mainBuffer.getNumSamples());
 

@@ -11,6 +11,7 @@
 
 #include "CascadedFilter.h"
 #include <cmath>
+#include <algorithm>
 #include <cstring>
 #include <memory>
 
@@ -263,36 +264,29 @@ void CascadedFilter::processFractional (float* buffer, int numSamples)
         return;
     }
 
-    // Process through both cascades and crossfade
-    // Use stack buffer for small blocks, heap for large
-    constexpr int kStackLimit = 2048;
-    float stackBuf[kStackLimit];
-    std::unique_ptr<float[]> heapBuf;
-    float* bufferB;
-    if (numSamples <= kStackLimit)
+    // Process through both cascades and crossfade, in chunks that fit a
+    // stack buffer so large blocks (offline renders) never allocate on the
+    // audio thread. Filters are stateful, so chunking is sample-exact.
+    constexpr int kChunk = 1024;
+    float bufferB[kChunk];
+    const float mixB = fractionalMix;
+    const float mixA = 1.0f - mixB;
+
+    for (int start = 0; start < numSamples; start += kChunk)
     {
-        bufferB = stackBuf;
+        float* a = buffer + start;
+        const int n = std::min (kChunk, numSamples - start);
+        std::memcpy (bufferB, a, sizeof (float) * (size_t) n);
+
+        for (int s = 0; s < numActiveSections; ++s)
+            sections[s].process (a, n);
+
+        for (int s = 0; s < numActiveSectionsB; ++s)
+            sectionsB[s].process (bufferB, n);
+
+        for (int i = 0; i < n; ++i)
+            a[i] = a[i] * mixA + bufferB[i] * mixB;
     }
-    else
-    {
-        heapBuf.reset (new float[(size_t) numSamples]);
-        bufferB = heapBuf.get();
-    }
-    std::memcpy (bufferB, buffer, sizeof (float) * (size_t) numSamples);
-
-    // Process primary (lower slope)
-    for (int s = 0; s < numActiveSections; ++s)
-        sections[s].process (buffer, numSamples);
-
-    // Process secondary (upper slope)
-    for (int s = 0; s < numActiveSectionsB; ++s)
-        sectionsB[s].process (bufferB, numSamples);
-
-    // Crossfade
-    float mixB = fractionalMix;
-    float mixA = 1.0f - mixB;
-    for (int i = 0; i < numSamples; ++i)
-        buffer[i] = buffer[i] * mixA + bufferB[i] * mixB;
 }
 
 float CascadedFilter::processSampleFractional (float input)
