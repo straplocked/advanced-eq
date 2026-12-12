@@ -9,6 +9,7 @@
 #include "../../utils/FrequencyUtils.h"
 #include "../../utils/Constants.h"
 #include "ui/LookAndFeel/Fonts.h"
+#include "ui/LookAndFeel/ValueText.h"
 
 BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     : processor (p)
@@ -140,6 +141,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     setupTitleLabel (stereoTitleLabel, "Stereo");
     setupTitleLabel (freqTitleLabel, "Freq");
     setupTitleLabel (gainTitleLabel, "Gain");
+    setupTitleLabel (qTitleLabel, "Q");
     setupTitleLabel (dynThreshTitleLabel, "Thresh");
     setupTitleLabel (dynRangeTitleLabel, "Range");
     setupTitleLabel (dynAttackTitleLabel, "Attack");
@@ -150,6 +152,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     addChildComponent (stereoTitleLabel);
     addChildComponent (freqTitleLabel);
     addChildComponent (gainTitleLabel);
+    addChildComponent (qTitleLabel);
     addChildComponent (dynThreshTitleLabel);
     addChildComponent (dynRangeTitleLabel);
     addChildComponent (dynAttackTitleLabel);
@@ -369,6 +372,7 @@ void BottomControlStrip::setControlsVisible (bool visible)
     stereoTitleLabel.setVisible (visible);
     freqTitleLabel.setVisible (visible);
     gainTitleLabel.setVisible (visible);
+    qTitleLabel.setVisible (visible);
     dynThreshTitleLabel.setVisible (visible);
     dynRangeTitleLabel.setVisible (visible);
     dynAttackTitleLabel.setVisible (visible);
@@ -453,17 +457,17 @@ void BottomControlStrip::updateValueLabels()
 {
     freqLabel.setText (FrequencyUtils::formatFrequency ((float) freqSlider.getValue()),
                        juce::dontSendNotification);
-    gainLabel.setText (juce::String (gainSlider.getValue(), 1) + " dB",
+    gainLabel.setText (ValueText::fixed (gainSlider.getValue(), 1) + " dB",
                        juce::dontSendNotification);
-    qLabel.setText ("Q " + juce::String (qSlider.getValue(), 2),
+    qLabel.setText (ValueText::fixed (qSlider.getValue(), 2),
                      juce::dontSendNotification);
 
     // Dynamic EQ labels
-    dynThreshLabel.setText (juce::String (dynThreshSlider.getValue(), 1) + " dB",
+    dynThreshLabel.setText (ValueText::fixed (dynThreshSlider.getValue(), 1) + " dB",
                             juce::dontSendNotification);
-    dynRangeLabel.setText (juce::String (dynRangeSlider.getValue(), 1) + " dB",
+    dynRangeLabel.setText (ValueText::fixed (dynRangeSlider.getValue(), 1) + " dB",
                            juce::dontSendNotification);
-    dynAttackLabel.setText (juce::String (dynAttackSlider.getValue(), 1) + " ms",
+    dynAttackLabel.setText (ValueText::fixed (dynAttackSlider.getValue(), 1) + " ms",
                             juce::dontSendNotification);
     dynReleaseLabel.setText (juce::String (dynReleaseSlider.getValue(), 0) + " ms",
                              juce::dontSendNotification);
@@ -677,7 +681,7 @@ void BottomControlStrip::resized()
 
     // Q knob
     auto qArea = bc.removeFromLeft (knobAreaWidth);
-    qArea.removeFromTop (14); // match vertical alignment with Freq/Gain
+    qTitleLabel.setBounds (qArea.removeFromTop (14));
     auto qValArea = qArea.removeFromBottom (14);
     qSlider.setBounds (qArea.withSizeKeepingCentre (knobSize, knobSize));
     qLabel.setBounds (qValArea);

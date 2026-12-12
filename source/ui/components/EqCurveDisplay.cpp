@@ -13,6 +13,7 @@
 #include "../../parameters/ParameterIDs.h"
 #include "../../utils/FrequencyUtils.h"
 #include "../LookAndFeel/Fonts.h"
+#include "ui/LookAndFeel/ValueText.h"
 
 EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p)
     : processor (p)
@@ -491,7 +492,7 @@ void EqCurveDisplay::drawGainLabels (juce::Graphics& g)
         if (step >= 1.0f && std::abs (step - std::floor (step)) < 0.01f)
             label = (db > 0 ? "+" : "") + juce::String ((int) db);
         else
-            label = (db > 0 ? "+" : "") + juce::String (db, 1);
+            label = (db > 0 ? "+" : "") + ValueText::fixed (db, 1);
         g.drawText (label, getWidth() - 32, (int) (y - 7), 30, 14,
                     juce::Justification::centredRight, false);
     }
@@ -850,7 +851,7 @@ void EqCurveDisplay::drawTooltip (juce::Graphics& g)
 
     juce::String text = typeName + "  "
                       + FrequencyUtils::formatFrequency (freq) + "  "
-                      + juce::String (gain, 1) + " dB  Q " + juce::String (q, 2);
+                      + ValueText::fixed (gain, 1) + " dB  Q " + ValueText::fixed (q, 2);
 
     if (showSlope)
         text += "  " + ParamIDs::getSlopeNames()[slopeIndex];
@@ -1944,8 +1945,8 @@ void EqCurveDisplay::openValueEditor (int band, int field)
 
     juce::String text;
     if (field == 0)      text = FrequencyUtils::formatFrequency (getParamValue (band, ParamIDs::kFrequency));
-    else if (field == 1) text = juce::String (getParamValue (band, ParamIDs::kGain), 1) + " dB";
-    else                 text = juce::String (getParamValue (band, ParamIDs::kQ), 2);
+    else if (field == 1) text = ValueText::fixed (getParamValue (band, ParamIDs::kGain), 1) + " dB";
+    else                 text = ValueText::fixed (getParamValue (band, ParamIDs::kQ), 2);
 
     const float x = frequencyToX (getParamValue (band, ParamIDs::kFrequency));
     const float y = gainToY (getParamValue (band, ParamIDs::kGain));

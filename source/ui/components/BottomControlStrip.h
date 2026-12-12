@@ -68,7 +68,7 @@ private:
 
     // Title labels (shown above knobs/selectors when a band is selected)
     juce::Label typeTitleLabel, slopeTitleLabel, stereoTitleLabel;
-    juce::Label freqTitleLabel, gainTitleLabel;
+    juce::Label freqTitleLabel, gainTitleLabel, qTitleLabel;
     juce::Label dynThreshTitleLabel, dynRangeTitleLabel, dynAttackTitleLabel, dynReleaseTitleLabel;
 
     // --- Global tools (right zone) ---

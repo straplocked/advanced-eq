@@ -188,15 +188,17 @@ void HeaderToolbar::resized()
     bounds.removeFromLeft (8);
 
     // --- Right side: output knobs, fullscreen ---
-    auto widthArea = bounds.removeFromRight (40);
-    auto widthKnob = widthArea.removeFromTop (widthArea.getHeight() - 2);
-    outputWidthSlider.setBounds (widthKnob.withSizeKeepingCentre (28, 28));
-    outputWidthLabel.setBounds (widthArea);
+    // Knob names sit to the left of each knob: the header is too short for a
+    // label underneath (it used to get a 2 px tall box and was invisible).
+    auto widthArea = bounds.removeFromRight (70);
+    outputWidthSlider.setBounds (widthArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
+    outputWidthLabel.setJustificationType (juce::Justification::centredRight);
+    outputWidthLabel.setBounds (widthArea.withSizeKeepingCentre (widthArea.getWidth(), 16));
 
-    auto outArea = bounds.removeFromRight (40);
-    auto outKnob = outArea.removeFromTop (outArea.getHeight() - 2);
-    outputGainSlider.setBounds (outKnob.withSizeKeepingCentre (28, 28));
-    outputGainLabel.setBounds (outArea);
+    auto outArea = bounds.removeFromRight (60);
+    outputGainSlider.setBounds (outArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
+    outputGainLabel.setJustificationType (juce::Justification::centredRight);
+    outputGainLabel.setBounds (outArea.withSizeKeepingCentre (outArea.getWidth(), 16));
 
     bounds.removeFromRight (4);
 
