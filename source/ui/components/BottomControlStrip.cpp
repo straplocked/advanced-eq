@@ -8,15 +8,14 @@
 #include "MidiLearnHelper.h"
 #include "../../utils/FrequencyUtils.h"
 #include "../../utils/Constants.h"
-#include "ui/LookAndFeel/Fonts.h"
-#include "ui/LookAndFeel/ValueText.h"
+#include <pfs_core/pfs_core.h>
 
 BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     : processor (p)
 {
     // Band label (colour dot + number)
     bandLabel.setJustificationType (juce::Justification::centred);
-    bandLabel.setFont (Fonts::getBody (14.0f));
+    bandLabel.setFont (pfs::Fonts::getBody (14.0f));
     bandLabel.setColour (juce::Label::textColourId, ColourPalette::textBright());
     addChildComponent (bandLabel);
 
@@ -58,7 +57,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     auto setupLabel = [] (juce::Label& label)
     {
         label.setJustificationType (juce::Justification::centred);
-        label.setFont (Fonts::getBody (11.0f));
+        label.setFont (pfs::Fonts::getBody (11.0f));
         label.setColour (juce::Label::textColourId, ColourPalette::axisText());
     };
 
@@ -132,7 +131,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     {
         label.setText (text, juce::dontSendNotification);
         label.setJustificationType (juce::Justification::centred);
-        label.setFont (Fonts::getBody (10.0f));
+        label.setFont (pfs::Fonts::getBody (10.0f));
         label.setColour (juce::Label::textColourId, ColourPalette::textDim());
     };
 
@@ -457,17 +456,17 @@ void BottomControlStrip::updateValueLabels()
 {
     freqLabel.setText (FrequencyUtils::formatFrequency ((float) freqSlider.getValue()),
                        juce::dontSendNotification);
-    gainLabel.setText (ValueText::fixed (gainSlider.getValue(), 1) + " dB",
+    gainLabel.setText (pfs::ValueText::fixed (gainSlider.getValue(), 1) + " dB",
                        juce::dontSendNotification);
-    qLabel.setText (ValueText::fixed (qSlider.getValue(), 2),
+    qLabel.setText (pfs::ValueText::fixed (qSlider.getValue(), 2),
                      juce::dontSendNotification);
 
     // Dynamic EQ labels
-    dynThreshLabel.setText (ValueText::fixed (dynThreshSlider.getValue(), 1) + " dB",
+    dynThreshLabel.setText (pfs::ValueText::fixed (dynThreshSlider.getValue(), 1) + " dB",
                             juce::dontSendNotification);
-    dynRangeLabel.setText (ValueText::fixed (dynRangeSlider.getValue(), 1) + " dB",
+    dynRangeLabel.setText (pfs::ValueText::fixed (dynRangeSlider.getValue(), 1) + " dB",
                            juce::dontSendNotification);
-    dynAttackLabel.setText (ValueText::fixed (dynAttackSlider.getValue(), 1) + " ms",
+    dynAttackLabel.setText (pfs::ValueText::fixed (dynAttackSlider.getValue(), 1) + " ms",
                             juce::dontSendNotification);
     dynReleaseLabel.setText (juce::String (dynReleaseSlider.getValue(), 0) + " ms",
                              juce::dontSendNotification);
@@ -553,7 +552,7 @@ void BottomControlStrip::paint (juce::Graphics& g)
         // Show help text when no band selected (band controls zone only)
         auto bandZone = getLocalBounds().withBottom ((int) sepY);
         g.setColour (ColourPalette::textDim());
-        g.setFont (Fonts::getBody (12.0f));
+        g.setFont (pfs::Fonts::getBody (12.0f));
         g.drawText ("Click to add band  |  Drag to adjust  |  Scroll for Q  |  Press ? on the graph for all shortcuts",
                      bandZone, juce::Justification::centred, false);
     }

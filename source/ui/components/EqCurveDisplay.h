@@ -23,7 +23,7 @@
 #include "../../dsp/SVFFilter.h"
 #include "../../dsp/CascadedFilter.h"
 #include "../../analyzer/SpectrumAnalyzer.h"
-#include "../../analyzer/PfsSpectrumVisualiser.h"
+#include <pfs_core/pfs_core.h>
 #include "../LookAndFeel/ColourPalette.h"
 #include "CurveDisplayRenderer.h"
 #include "GraphGestures.h"

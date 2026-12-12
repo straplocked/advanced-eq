@@ -7,6 +7,10 @@ Advanced EQ is a professional-grade open-source parametric equalizer audio plugi
 **License**: GPL-3.0-or-later
 **Version**: 0.1.0
 
+## Shared code (pfs-core)
+
+Fonts, value formatting (`pfs::ValueText`), `pfs::TripleBuffer` and the spectrum visualiser live in the shared JUCE module `libs/pfs-core` (submodule, repo straplocked/pfs-core), namespace `pfs`. Include `<pfs_core/pfs_core.h>`. Change shared code there, not in this repo, and keep all four Advanced plugins building.
+
 ## Build Commands
 
 ```bash

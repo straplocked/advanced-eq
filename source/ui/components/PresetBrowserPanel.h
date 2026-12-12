@@ -9,7 +9,7 @@
 #include "../../presets/PresetManager.h"
 #include "../../presets/PresetMetadata.h"
 #include "../LookAndFeel/ColourPalette.h"
-#include "ui/LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 /**
  * Enhanced preset browser panel with search, tags, favorites, and categories.
@@ -80,7 +80,7 @@ public:
         g.drawRect (getLocalBounds(), 1);
 
         g.setColour (ColourPalette::textBright());
-        g.setFont (Fonts::getBody (15.0f));
+        g.setFont (pfs::Fonts::getBody (15.0f));
         g.drawText ("Preset Browser", 10, 6, 200, 20, juce::Justification::centredLeft);
     }
 
@@ -139,12 +139,12 @@ public:
 
         // Name
         g.setColour (ColourPalette::textBright());
-        g.setFont (Fonts::getBody (13.0f));
+        g.setFont (pfs::Fonts::getBody (13.0f));
         g.drawText (entry.name, 26, 0, width / 2, height, juce::Justification::centredLeft);
 
         // Category
         g.setColour (ColourPalette::textDim());
-        g.setFont (Fonts::getBody (11.0f));
+        g.setFont (pfs::Fonts::getBody (11.0f));
         g.drawText (entry.category, width / 2, 0, width / 4, height, juce::Justification::centredLeft);
 
         // Tags
