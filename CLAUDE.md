@@ -21,7 +21,7 @@ cmake -B build -DADVANCED_EQ_BUILD_TESTS=ON
 cmake --build build
 
 # Linux dependencies (install first)
-sudo apt-get install libasound2-dev libfreetype6-dev libx11-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxcomposite-dev
+sudo apt-get install libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxcomposite-dev
 ```
 
 Build artifacts land in `build/AdvancedEQ_artefacts/`. On macOS, AU/VST3 are auto-copied to system plugin directories.
@@ -127,7 +127,7 @@ void process( juce::AudioBuffer<float>& buffer );
 
 ## CI/CD
 
-- **build.yml**: Runs on push/PR to `main`. Builds on macOS (macos-14 and macos-15), Windows (VS 2022), Linux (ubuntu-latest). Uploads plugin artifacts.
+- **build.yml**: Runs on push/PR to `main`. Builds on macOS (macos-15), Windows (VS 2022), Linux (ubuntu-latest). Uploads plugin artifacts.
 - **release.yml**: Triggered by `v*` tags. Validates version against CMakeLists.txt, builds platform installers (DMG, NSIS .exe, tar.gz), creates GitHub Release.
 
 ## Documentation
