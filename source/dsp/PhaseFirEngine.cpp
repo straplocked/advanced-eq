@@ -52,6 +52,23 @@ namespace
         applyKaiserWindow (out, n, 8.0f);
     }
 
+    /** acc += x * h over `bins` complex values (interleaved re/im). Plain
+        float maths: std::complex operator* goes through the NaN-checking
+        __mulsc3 path without -ffast-math, and is not vectorised. */
+    inline void complexMac (std::complex<float>* accC, const std::complex<float>* xC,
+                            const std::complex<float>* hC, int bins) noexcept
+    {
+        auto* acc = reinterpret_cast<float*> (accC);
+        const auto* x = reinterpret_cast<const float*> (xC);
+        const auto* h = reinterpret_cast<const float*> (hC);
+        for (int k = 0; k < bins; ++k)
+        {
+            const float xr = x[2 * k], xi = x[2 * k + 1], hr = h[2 * k], hi = h[2 * k + 1];
+            acc[2 * k]     += xr * hr - xi * hi;
+            acc[2 * k + 1] += xr * hi + xi * hr;
+        }
+    }
+
     bool isFlat (const std::vector<double>& db)
     {
         for (auto v : db)
@@ -305,11 +322,7 @@ void PhaseFirEngine::computeAccumulator (const KernelSet& set, std::vector<std::
     const int numCh = numChannels;
     const int bins = numBins;
 
-    auto mac = [bins] (Complex* acc, const Complex* x, const Complex* h)
-    {
-        for (int k = 0; k < bins; ++k)
-            acc[k] += x[k] * h[k];
-    };
+    auto mac = [bins] (Complex* acc, const Complex* x, const Complex* h) { complexMac (acc, x, h, bins); };
 
     for (int o = 0; o < numCh; ++o)
     {
@@ -346,11 +359,7 @@ void PhaseFirEngine::renderOutput (const KernelSet& set, const std::vector<Compl
     std::fill (fftWork.begin() + 2 * bins, fftWork.end(), 0.0f);
 
     const size_t xOff = (size_t) (ringIndex * bins);
-    auto mac = [&] (const Complex* x, const Complex* h)
-    {
-        for (int k = 0; k < bins; ++k)
-            spec[k] += x[k] * h[k];
-    };
+    auto mac = [&] (const Complex* x, const Complex* h) { complexMac (spec, x, h, bins); };
 
     if (numCh >= 2 && o < 2)
     {
