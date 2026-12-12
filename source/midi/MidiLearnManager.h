@@ -97,9 +97,14 @@ public:
                 float value = msg.getControllerValue() / 127.0f;
 
                 // Learn mode: capture this CC
+                // Audio thread: never block on the message thread's lock.
+                // If the mapping table is being edited, skip this event.
+                std::unique_lock<std::mutex> lock (mutex, std::try_to_lock);
+                if (! lock.owns_lock())
+                    continue;
+
                 if (learning)
                 {
-                    std::lock_guard<std::mutex> lock (mutex);
                     if (! learnTargetParam.isEmpty())
                     {
                         // Remove any existing mapping for this CC
@@ -112,7 +117,6 @@ public:
                 }
 
                 // Playback: apply CC value to mapped parameter
-                std::lock_guard<std::mutex> lock (mutex);
                 auto it = mappings.find (cc);
                 if (it != mappings.end())
                 {

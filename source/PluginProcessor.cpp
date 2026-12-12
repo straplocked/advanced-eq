@@ -43,7 +43,21 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawLPQuality   = apvts.getRawParameterValue (ParamIDs::kLinearPhaseQuality);
 }
 
-AdvancedEQProcessor::~AdvancedEQProcessor() = default;
+AdvancedEQProcessor::~AdvancedEQProcessor()
+{
+    cancelPendingUpdate();
+}
+
+void AdvancedEQProcessor::handleAsyncUpdate()
+{
+    const int program = pendingProgramChange.exchange (-1);
+    if (program < 0)
+        return;
+
+    const auto& presets = presetManager.getAllPresets();
+    if (! presets.empty())
+        presetManager.applyPreset (program % (int) presets.size());
+}
 
 const juce::String AdvancedEQProcessor::getName() const
 {
@@ -133,10 +147,10 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             auto msg = metadata.getMessage();
             if (msg.isProgramChange())
             {
-                int program = msg.getProgramChangeNumber();
-                auto& presets = presetManager.getAllPresets();
-                if (! presets.empty())
-                    presetManager.applyPreset (program % (int) presets.size());
+                // Applying a preset rewrites APVTS state, allocates and may
+                // read files, so it must not run here on the audio thread.
+                pendingProgramChange.store (msg.getProgramChangeNumber());
+                triggerAsyncUpdate();
             }
         }
     }

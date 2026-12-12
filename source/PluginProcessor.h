@@ -20,7 +20,8 @@
 #include "ipc/InstanceRegistry.h"
 #include "utils/Constants.h"
 
-class AdvancedEQProcessor : public juce::AudioProcessor
+class AdvancedEQProcessor : public juce::AudioProcessor,
+                            private juce::AsyncUpdater
 {
 public:
     AdvancedEQProcessor();
@@ -71,6 +72,12 @@ public:
     float getRmsLevelR() const { return rmsLevelR.load (std::memory_order_relaxed); }
 
 private:
+    void handleAsyncUpdate() override;
+
+    // MIDI program change received on the audio thread, applied on the
+    // message thread (-1 = none pending)
+    std::atomic<int> pendingProgramChange { -1 };
+
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
     PresetManager presetManager;
