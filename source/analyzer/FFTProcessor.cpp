@@ -57,15 +57,15 @@ void FFTProcessor::reset()
 
 int FFTProcessor::getCurrentFFTSize() const
 {
-    return configs[activeResolution].fftSize;
+    return configs[(size_t) activeResolution.load (std::memory_order_relaxed)].fftSize;
 }
 
 void FFTProcessor::setResolution (int resolutionIndex)
 {
     int newRes = juce::jlimit (0, kNumResolutions - 1, resolutionIndex);
-    if (newRes != activeResolution)
+    if (newRes != activeResolution.load (std::memory_order_relaxed))
     {
-        activeResolution = newRes;
+        activeResolution.store (newRes, std::memory_order_relaxed);
         ringWritePos = 0; // Reset ring buffer position for clean start
     }
 }
@@ -97,7 +97,7 @@ void FFTProcessor::pushSamples (const juce::AudioBuffer<float>& buffer,
     if (numChannels == 0)
         return;
 
-    auto& config = configs[activeResolution];
+    auto& config = configs[(size_t) activeResolution.load (std::memory_order_relaxed)];
     int currentFFTSize = config.fftSize;
 
     float invChannels = 1.0f / (float) numChannels;
@@ -129,7 +129,7 @@ void FFTProcessor::pushSamples (const juce::AudioBuffer<float>& buffer,
 
 void FFTProcessor::performFFT()
 {
-    auto& config = configs[activeResolution];
+    auto& config = configs[(size_t) activeResolution.load (std::memory_order_relaxed)];
     int fftSize = config.fftSize;
     int numBins = config.numBins;
 

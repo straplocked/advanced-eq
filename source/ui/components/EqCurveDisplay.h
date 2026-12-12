@@ -111,6 +111,10 @@ public:
      */
     CurveDisplayRenderer* getGLRenderer() { return glRenderer.get(); }
 
+    /** @brief Sets the component the OpenGLContext is attached to (the editor).
+     *  The GL viewport is computed relative to it on the message thread. */
+    void setGLTargetComponent (juce::Component* target) { glTarget = target; }
+
     /** @brief Chooses between GPU and software rendering for this display.
      *
      *  The editor calls this with false when an OpenGL context could not be
@@ -225,6 +229,7 @@ private:
 
     // OpenGL rendering
     std::unique_ptr<CurveDisplayRenderer> glRenderer;
+    juce::Component::SafePointer<juce::Component> glTarget;
     bool useOpenGL = true;
 
     void prepareGLData();

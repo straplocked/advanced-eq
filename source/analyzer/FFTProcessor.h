@@ -60,7 +60,8 @@ private:
     };
 
     std::array<FFTConfig, kNumResolutions> configs;
-    int activeResolution = 2; // Default: High (4096)
+    // Written on the audio thread, read by the UI thread (getNumBins etc.)
+    std::atomic<int> activeResolution { 2 }; // Default: High (4096)
 
     std::vector<float> ringBuffer;
     int ringWritePos = 0;

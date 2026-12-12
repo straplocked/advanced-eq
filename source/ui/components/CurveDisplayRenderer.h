@@ -8,6 +8,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include <vector>
 #include <array>
+#include <atomic>
 #include "../../utils/Constants.h"
 
 class EqCurveDisplay;
@@ -35,7 +36,7 @@ public:
     void openGLContextClosing() override;
 
     /** Returns true if GL shaders compiled and the renderer is usable. */
-    bool isReady() const { return shadersReady; }
+    bool isReady() const { return shadersReady.load (std::memory_order_acquire); }
 
     // ---- Data structures for thread-safe transfer ----
 
@@ -82,6 +83,10 @@ public:
     void updateCurveData (const CurveData& data);
     void updateSpectrumData (const SpectrumData& data);
 
+    /** Sets the curve display's area in the GL target component's logical
+     *  coordinates, plus that component's height (GL's Y axis is bottom-up). */
+    void updateViewport (juce::Rectangle<int> areaInTarget, int targetHeight);
+
 private:
     EqCurveDisplay& display;
 
@@ -93,13 +98,15 @@ private:
     // Single VBO for all drawing (re-uploaded each draw call)
     GLuint vbo = 0;
 
-    bool shadersReady = false;
+    std::atomic<bool> shadersReady { false };
 
     // Cached data (protected by lock)
     juce::CriticalSection dataLock;
     GridData currentGrid;
     CurveData currentCurves;
     SpectrumData currentSpectrum;
+    juce::Rectangle<int> viewportArea;
+    int viewportTargetHeight = 0;
 
     // GL drawing helpers (accept snapshot data to avoid re-locking)
     void drawBackground();

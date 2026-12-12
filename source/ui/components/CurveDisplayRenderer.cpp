@@ -48,6 +48,7 @@ void CurveDisplayRenderer::newOpenGLContextCreated()
 
 void CurveDisplayRenderer::openGLContextClosing()
 {
+    shadersReady.store (false, std::memory_order_release);
     colourUniform.reset();
     shader.reset();
     positionAttribute = -1;
@@ -97,6 +98,13 @@ void CurveDisplayRenderer::updateCurveData (const CurveData& data)
     currentCurves = data;
 }
 
+void CurveDisplayRenderer::updateViewport (juce::Rectangle<int> areaInTarget, int targetHeight)
+{
+    const juce::ScopedLock sl (dataLock);
+    viewportArea = areaInTarget;
+    viewportTargetHeight = targetHeight;
+}
+
 void CurveDisplayRenderer::updateSpectrumData (const SpectrumData& data)
 {
     const juce::ScopedLock sl (dataLock);
@@ -110,28 +118,37 @@ void CurveDisplayRenderer::renderOpenGL()
     if (! shadersReady)
         return;
 
-    // Compute viewport for EqCurveDisplay within the top-level component
-    auto* topLevel = display.getTopLevelComponent();
-    if (topLevel == nullptr)
+    // Snapshot everything under the lock. The viewport was computed on the
+    // message thread, relative to the component the context is attached to.
+    GridData grid;
+    CurveData curves;
+    SpectrumData spectrum;
+    juce::Rectangle<int> area;
+    int targetHeight = 0;
+    {
+        const juce::ScopedLock sl (dataLock);
+        grid = currentGrid;
+        curves = currentCurves;
+        spectrum = currentSpectrum;
+        area = viewportArea;
+        targetHeight = viewportTargetHeight;
+    }
+
+    if (area.isEmpty() || targetHeight <= 0)
         return;
 
-    auto relBounds = topLevel->getLocalArea (&display, display.getLocalBounds());
-    if (relBounds.isEmpty())
-        return;
-
-    // Get scale factor for HiDPI
-    float scale = 1.0f;
-    if (auto* peer = topLevel->getPeer())
-        scale = (float) peer->getPlatformScaleFactor();
-
-    int topLevelHeight = topLevel->getHeight();
+    // Physical pixels per logical pixel (2.0 on Retina). The peer's
+    // platform scale factor is 1.0 on macOS, which put the GL drawing in
+    // the wrong place / at the wrong size on Retina displays.
+    double scale = 1.0;
+    if (auto* context = juce::OpenGLContext::getCurrentContext())
+        scale = context->getRenderingScale();
 
     // Set viewport (GL Y is bottom-up)
-    GLint vpX = (GLint) (relBounds.getX() * scale);
-    GLint vpY = (GLint) ((topLevelHeight - relBounds.getBottom()) * scale);
-    GLsizei vpW = (GLsizei) (relBounds.getWidth() * scale);
-    GLsizei vpH = (GLsizei) (relBounds.getHeight() * scale);
-
+    GLint vpX = (GLint) std::round (area.getX() * scale);
+    GLint vpY = (GLint) std::round ((targetHeight - area.getBottom()) * scale);
+    GLsizei vpW = (GLsizei) std::round (area.getWidth() * scale);
+    GLsizei vpH = (GLsizei) std::round (area.getHeight() * scale);
     glViewport (vpX, vpY, vpW, vpH);
 
     // Restrict drawing to our region
@@ -147,17 +164,6 @@ void CurveDisplayRenderer::renderOpenGL()
     glHint (GL_LINE_SMOOTH_HINT, GL_NICEST);
 
     shader->use();
-
-    // Take a snapshot of the data under the lock
-    GridData grid;
-    CurveData curves;
-    SpectrumData spectrum;
-    {
-        const juce::ScopedLock sl (dataLock);
-        grid = currentGrid;
-        curves = currentCurves;
-        spectrum = currentSpectrum;
-    }
 
     drawBackground();
     drawGridGL (grid);

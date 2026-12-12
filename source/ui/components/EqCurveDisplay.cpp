@@ -119,6 +119,14 @@ void EqCurveDisplay::timerCallback()
     auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
     if (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f && ! analyzerFrozen)
     {
+        // Analyzer Speed parameter (0 = fast, 1 = slow decay)
+        if (auto* speedParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerSpd))
+        {
+            const float smoothing = speedParam->load();
+            spectrumAnalyzerPre.setSmoothing (smoothing);
+            spectrumAnalyzerPost.setSmoothing (smoothing);
+        }
+
         float w = (float) getWidth();
         float h = (float) getHeight();
         if (w > 0 && h > 0)
@@ -861,6 +869,18 @@ void EqCurveDisplay::prepareGLData()
     float h = (float) getHeight();
     if (w <= 0 || h <= 0)
         return;
+
+    // --- Viewport (computed here, on the message thread, so the GL thread
+    //     never touches component bounds) ---
+    {
+        juce::Component* target = glTarget.getComponent();
+        if (target == nullptr)
+            target = getTopLevelComponent();
+
+        if (target != nullptr)
+            glRenderer->updateViewport (target->getLocalArea (this, getLocalBounds()),
+                                        target->getHeight());
+    }
 
     // --- Grid Data ---
     {
