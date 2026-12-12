@@ -76,6 +76,7 @@ public:
     float getRmsLevelR() const { return rmsLevelR.load (std::memory_order_relaxed); }
 
 private:
+    void pushBandParameters();
     void handleAsyncUpdate() override;
 
     // MIDI program change received on the audio thread, applied on the

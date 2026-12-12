@@ -57,17 +57,15 @@ namespace
         }
     }
 
-    /** Push the parameters to the DSP and wait until the FIR kernels are
-        designed, installed and crossfaded in. */
+    /** Push the parameters to the DSP with the FIR kernels installed.
+        Deterministic: in non-realtime mode the kernels are designed and
+        installed synchronously inside processBlock (no sleeps, no waiting
+        on background threads); the extra blocks cover the 20 ms crossfade
+        if this is a change after audio has already been processed. */
     void settle (AdvancedEQProcessor& p, int numCh)
     {
-        processSilence (p, numCh, 2);
-        auto& chain = p.getProcessingChain();
-        chain.getLinearPhaseEngine().waitForKernels (5000);
-        chain.getNaturalPhaseEngine().waitForKernels (5000);
-        processSilence (p, numCh, 2);     // install -> convolver background build
-        juce::Thread::sleep (250);
-        processSilence (p, numCh, 20);    // finish the 50 ms crossfade
+        p.setNonRealtime (true);
+        processSilence (p, numCh, 4);
     }
 
     /** Sine on `inCh` only (or, with `pairSign` = +1/-1, on channel 0 and
@@ -490,3 +488,178 @@ public:
 };
 
 static ExternalSidechainTests externalSidechainTests;
+
+//==============================================================================
+namespace
+{
+    /** Renders a 1 kHz sine (amp 0.1) on both channels of a stereo processor
+        in a tight loop with the given block sizes; returns channel 0. */
+    std::vector<float> renderSine (AdvancedEQProcessor& p, int totalSamples,
+                                   const std::function<int (int)>& blockSizeAt,
+                                   const std::function<void (int)>& beforeBlock = {})
+    {
+        std::vector<float> out ((size_t) totalSamples);
+        juce::AudioBuffer<float> b (2, 4096);
+        juce::MidiBuffer midi;
+
+        for (int pos = 0, blk = 0; pos < totalSamples; ++blk)
+        {
+            const int n = juce::jmin (blockSizeAt (blk), totalSamples - pos);
+            if (beforeBlock)
+                beforeBlock (pos);
+
+            b.setSize (2, n, false, false, true);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto v = (float) (0.1 * std::sin (2.0 * TestHelpers::kPi * 1000.0 * (double) (pos + i) / kSr));
+                b.setSample (0, i, v);
+                b.setSample (1, i, v);
+            }
+            p.processBlock (b, midi);
+            std::copy (b.getReadPointer (0), b.getReadPointer (0) + n, out.begin() + pos);
+            pos += n;
+        }
+        return out;
+    }
+
+    double windowGainDb (const std::vector<float>& y, int start, int len, int latency)
+    {
+        double outSq = 0.0, inSq = 0.0;
+        for (int i = start; i < start + len; ++i)
+        {
+            const double x = 0.1 * std::sin (2.0 * TestHelpers::kPi * 1000.0 * (double) (i - latency) / kSr);
+            inSq += x * x;
+            outSq += (double) y[(size_t) i] * y[(size_t) i];
+        }
+        return 10.0 * std::log10 (std::max (outSq, 1e-30) / std::max (inSq, 1e-30));
+    }
+
+    float maxAbsDiff (const std::vector<float>& a, const std::vector<float>& b, int from, int to)
+    {
+        float m = 0.0f;
+        for (int i = from; i < to; ++i)
+            m = std::max (m, std::abs (a[(size_t) i] - b[(size_t) i]));
+        return m;
+    }
+}
+
+/** Offline (non-realtime) renders in Natural/Linear Phase: a bounce calls
+    processBlock as fast as it can, so nothing may depend on background
+    threads catching up. Previously the first 2.5-10 s of a fast bounce on an
+    M3 passed unprocessed audio. */
+class OfflineRenderTests : public juce::UnitTest
+{
+public:
+    OfflineRenderTests() : juce::UnitTest ("Offline render", "AdvancedEQ") {}
+
+    void runTest() override
+    {
+        const int total = (int) (0.5 * kSr);
+
+        for (int mode : { 1, 2 })
+        {
+            beginTest (modeName (mode) + ": fast offline render is boosted from the first post-latency sample");
+            {
+                // Reference: same settings, kernels in place long before the signal
+                AdvancedEQProcessor ref;
+                ref.prepareToPlay (kSr, kBlock);
+                setP (ref, ParamIDs::kProcessMode, (float) mode);
+                band (ref, 0, FilterType::Bell, 1000.0f, 6.0f, 1.0f, StereoPlacement::Stereo);
+                settle (ref, 2);
+                ref.reset();
+                ref.prepareToPlay (kSr, kBlock);   // clean state, same (installed) kernels
+                const auto expected = renderSine (ref, total, [] (int) { return kBlock; });
+
+                // Device under test: prepared, settings arrive, then a tight loop
+                AdvancedEQProcessor p;
+                p.setNonRealtime (true);
+                p.prepareToPlay (kSr, kBlock);
+                setP (p, ParamIDs::kProcessMode, (float) mode);
+                band (p, 0, FilterType::Bell, 1000.0f, 6.0f, 1.0f, StereoPlacement::Stereo);
+                const auto y = renderSine (p, total, [] (int) { return kBlock; });
+                const int latency = p.getLatencySamples();
+
+                expectLessThan (maxAbsDiff (y, expected, 0, total), 1.0e-4f,
+                                "output matches the settled reference from sample 0");
+                // 1 kHz is the bell centre: +6 dB right after the latency
+                // (first 20 ms window, after a 5 ms onset), and later.
+                expectWithinAbsoluteError (windowGainDb (y, latency + 240, 960, latency), 6.0, 0.5,
+                                           "boost in the first 20 ms");
+                expectWithinAbsoluteError (windowGainDb (y, total - 4800, 4800, latency), 6.0, 0.2,
+                                           "boost at the end");
+            }
+
+            beginTest (modeName (mode) + ": parameter change mid-render applies deterministically");
+            {
+                const int changeAt = 12 * kBlock;   // between blocks, like host automation
+
+                AdvancedEQProcessor p;
+                p.setNonRealtime (true);
+                p.prepareToPlay (kSr, kBlock);
+                setP (p, ParamIDs::kProcessMode, (float) mode);
+                band (p, 0, FilterType::Bell, 1000.0f, 6.0f, 1.0f, StereoPlacement::Stereo);
+                const auto y = renderSine (p, total, [] (int) { return kBlock; },
+                                           [&] (int pos)
+                                           {
+                                               if (pos == changeAt)
+                                                   setP (p, ParamIDs::bandParam (0, ParamIDs::kGain), -6.0f);
+                                           });
+
+                AdvancedEQProcessor ref;
+                ref.setNonRealtime (true);
+                ref.prepareToPlay (kSr, kBlock);
+                setP (ref, ParamIDs::kProcessMode, (float) mode);
+                band (ref, 0, FilterType::Bell, 1000.0f, -6.0f, 1.0f, StereoPlacement::Stereo);
+                const auto expected = renderSine (ref, total, [] (int) { return kBlock; });
+
+                // The new kernel convolves the existing input history, so once
+                // the crossfade is over the output equals a render that had
+                // -6 dB from the start, sample for sample.
+                const int xfade = mode == 1 ? p.getProcessingChain().getNaturalPhaseEngine().getCrossfadeLength()
+                                            : p.getProcessingChain().getLinearPhaseEngine().getCrossfadeLength();
+                expectLessThan (maxAbsDiff (y, expected, changeAt + xfade, total), 1.0e-4f,
+                                "matches -6 dB reference after the crossfade");
+                const int latency = p.getLatencySamples();
+                expectWithinAbsoluteError (windowGainDb (y, changeAt - 2400, 2400, latency), 6.0, 0.3,
+                                           "+6 dB before the change");
+                expectWithinAbsoluteError (windowGainDb (y, changeAt + xfade + latency + 480, 1920, latency),
+                                           -6.0, 0.3, "-6 dB right after the change");
+            }
+
+            beginTest (modeName (mode) + ": any host block sizes give the same output");
+            {
+                auto run = [&] (const std::function<int (int)>& sizes)
+                {
+                    AdvancedEQProcessor p;
+                    p.setNonRealtime (true);
+                    p.prepareToPlay (kSr, kBlock);
+                    setP (p, ParamIDs::kProcessMode, (float) mode);
+                    band (p, 0, FilterType::Bell, 1000.0f, 6.0f, 1.0f, StereoPlacement::Stereo);
+                    band (p, 1, FilterType::HighShelf, 5000.0f, -3.0f, 0.7f, StereoPlacement::Mid);
+                    return renderSine (p, total / 2, sizes);
+                };
+
+                const auto fixed = run ([] (int) { return kBlock; });
+                juce::Random rng (1234);
+                std::vector<int> sizes;
+                for (int i = 0; i < 2000; ++i)
+                    sizes.push_back (1 + rng.nextInt (kBlock));
+                const auto varied = run ([&] (int blk) { return sizes[(size_t) blk % sizes.size()]; });
+                expectLessThan (maxAbsDiff (fixed, varied, 0, total / 2), 1.0e-5f);
+            }
+        }
+
+        beginTest ("Real time: prepareToPlay installs kernels before the first block");
+        {
+            AdvancedEQProcessor p;
+            setP (p, ParamIDs::kProcessMode, 2.0f);
+            band (p, 0, FilterType::Bell, 1000.0f, 6.0f, 1.0f, StereoPlacement::Stereo);
+            p.prepareToPlay (kSr, kBlock);   // realtime (default)
+            const auto y = renderSine (p, total, [] (int) { return kBlock; });
+            const int latency = p.getLatencySamples();
+            expectWithinAbsoluteError (windowGainDb (y, latency + 240, 960, latency), 6.0, 0.5);
+        }
+    }
+};
+
+static OfflineRenderTests offlineRenderTests;

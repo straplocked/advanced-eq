@@ -9,8 +9,6 @@
 
 namespace
 {
-    using Conv = juce::dsp::Convolution;
-
     float besselI0 (float x)
     {
         float sum = 1.0f, term = 1.0f;
@@ -74,13 +72,6 @@ PhaseFirEngine::~PhaseFirEngine()
     }
 }
 
-int PhaseFirEngine::numOtherConvolvers() const
-{
-    // Mono: one convolver for channel 0. Otherwise one per pair of
-    // channels from 2 upwards (surround), each running the Stereo kernel.
-    return numChannels <= 1 ? 1 : (numChannels - 2 + 1) / 2;
-}
-
 void PhaseFirEngine::prepare (double sr, int maxBlock, int numCh)
 {
     {
@@ -91,23 +82,41 @@ void PhaseFirEngine::prepare (double sr, int maxBlock, int numCh)
         numChannels = juce::jmax (1, numCh);
         ++epoch;
 
-        const int wanted = numOtherConvolvers();
-        if ((int) others.size() != wanted)
-        {
-            others.clear();
-            for (int i = 0; i < wanted; ++i)
-                others.push_back (std::make_unique<Conv> (queue));
-        }
+        // Partition size: the host block rounded up to a power of two
+        // (fewer, cheaper calls), within 128..1024 samples. Zero latency for
+        // any block size: partial partitions are convolved every call.
+        partitionSize = juce::jlimit (128, 1024, juce::nextPowerOfTwo (maxBlockSize));
+        numBins = partitionSize + 1;
+        maxPartitions = kMaxKernelSize / partitionSize;
+        fft = std::make_unique<juce::dsp::FFT> ((int) std::round (std::log2 ((double) (2 * partitionSize))));
+        fftWork.assign ((size_t) (4 * partitionSize), 0.0f);
 
-        scratch.setSize (2, maxBlockSize);
+        prevBlock.assign ((size_t) numChannels, std::vector<float> ((size_t) partitionSize, 0.0f));
+        curBlock.assign ((size_t) numChannels, std::vector<float> ((size_t) partitionSize, 0.0f));
+        fdl.assign ((size_t) numChannels, std::vector<Complex> ((size_t) (maxPartitions * numBins)));
+        accumCurrent.assign ((size_t) numChannels, std::vector<Complex> ((size_t) numBins));
+        accumPrevious.assign ((size_t) numChannels, std::vector<Complex> ((size_t) numBins));
+        outCurrent.assign ((size_t) partitionSize, 0.0f);
+        outPrevious.assign ((size_t) partitionSize, 0.0f);
+
+        crossfadeLength = juce::jmax (64, (int) std::round (sampleRate * 0.02)); // 20 ms
 
         {
             const juce::SpinLock::ScopedLockType pl (pendingLock);
-            pendingReady = false;
+            pending.reset();
+            retired.reset();
         }
+
+        // A flat response at the reported latency until the first design.
+        previous.reset();
+        current = makeFlatKernels();
         crossActive = false;
-        loadInitialKernels();
+        installedRequest = 0;
+        requestCounter.store (0);
+        designedCounter.store (0);
     }
+
+    reset();
 
     if (! kernelThread)
     {
@@ -119,52 +128,77 @@ void PhaseFirEngine::prepare (double sr, int maxBlock, int numCh)
     requestKernelUpdate();
 }
 
-void PhaseFirEngine::loadInitialKernels()
+std::unique_ptr<PhaseFirEngine::KernelSet> PhaseFirEngine::makeFlatKernels() const
 {
-    // A flat response: a unit impulse at the reported latency (previously
-    // the convolver started as a 0-delay dirac, i.e. the wrong latency until
-    // the first kernel arrived). Loaded before prepare() so it is installed
-    // synchronously.
     const int n = kernelSize.load();
-    const int delay = getLatencyInSamples();
+    TimeKernels tk;
+    tk.direct.setSize (2, n);
+    tk.direct.clear();
+    tk.direct.setSample (0, getLatencyInSamples(), 1.0f);
+    tk.direct.setSample (1, getLatencyInSamples(), 1.0f);
+    tk.cross.setSize (2, n);
+    tk.cross.clear();
+    tk.stereo.assign ((size_t) n, 0.0f);
+    tk.stereo[(size_t) getLatencyInSamples()] = 1.0f;
+    auto set = partition (tk, n);
+    set->epoch = epoch.load();
+    return set;
+}
 
-    juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
+std::unique_ptr<PhaseFirEngine::KernelSet> PhaseFirEngine::partition (const TimeKernels& tk, int n) const
+{
+    const int B = partitionSize;
+    const int bins = B + 1;
+    const int parts = (n + B - 1) / B;
 
-    auto dirac = [&] (int channels)
+    auto set = std::make_unique<KernelSet>();
+    set->numPartitions = parts;
+    set->partitionSize = B;
+    set->crossNeeded = tk.crossNeeded;
+
+    juce::dsp::FFT f ((int) std::round (std::log2 ((double) (2 * B))));
+    std::vector<float> work ((size_t) (4 * B));
+
+    auto doKernel = [&] (const float* src, std::vector<Complex>& dest)
     {
-        juce::AudioBuffer<float> b (channels, n);
-        b.clear();
-        for (int ch = 0; ch < channels; ++ch)
-            b.setSample (ch, delay, 1.0f);
-        return b;
+        dest.assign ((size_t) (parts * bins), Complex {});
+        for (int p = 0; p < parts; ++p)
+        {
+            std::fill (work.begin(), work.end(), 0.0f);
+            const int len = juce::jmin (B, n - p * B);
+            std::copy (src + p * B, src + p * B + len, work.begin());
+            f.performRealOnlyForwardTransform (work.data(), true);
+            const auto* spec = reinterpret_cast<const Complex*> (work.data());
+            std::copy (spec, spec + bins, dest.begin() + p * bins);
+        }
     };
 
-    direct.loadImpulseResponse (dirac (2), sampleRate, Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-    direct.prepare (spec);
-
-    juce::AudioBuffer<float> zero (2, 1);
-    zero.clear();
-    cross.loadImpulseResponse (std::move (zero), sampleRate, Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-    cross.prepare (spec);
-
-    for (auto& c : others)
+    doKernel (tk.direct.getReadPointer (0), set->spectra[kDL]);
+    doKernel (tk.direct.getReadPointer (1), set->spectra[kDR]);
+    if (tk.crossNeeded)
     {
-        c->loadImpulseResponse (dirac (1), sampleRate, Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-        c->prepare (spec);
+        doKernel (tk.cross.getReadPointer (0), set->spectra[kXL]);
+        doKernel (tk.cross.getReadPointer (1), set->spectra[kXR]);
     }
+    doKernel (tk.stereo.data(), set->spectra[kST]);
+    return set;
 }
 
 void PhaseFirEngine::reset()
 {
-    direct.reset();
-    cross.reset();
-    for (auto& c : others)
-        c->reset();
+    for (auto& b : prevBlock) std::fill (b.begin(), b.end(), 0.0f);
+    for (auto& b : curBlock)  std::fill (b.begin(), b.end(), 0.0f);
+    for (auto& f : fdl)       std::fill (f.begin(), f.end(), Complex {});
+    inputPos = 0;
+    ringIndex = 0;
+    accumValid = false;
+    samplesSinceReset = 0;
+    crossfadePos = crossfadeLength;   // no crossfade in progress
 }
 
 void PhaseFirEngine::setKernelSize (int size)
 {
-    size = juce::jlimit (512, 16384, size);
+    size = juce::jlimit (512, kMaxKernelSize, size);
     if (size == kernelSize.load())
         return;
 
@@ -198,88 +232,245 @@ bool PhaseFirEngine::waitForKernels (int timeoutMs)
     return true;
 }
 
-void PhaseFirEngine::installPendingKernels()
-{
-    const juce::SpinLock::ScopedTryLockType lock (pendingLock);
-    if (! lock.isLocked() || ! pendingReady)
-        return;
-
-    pendingReady = false;
-    if (pending.epoch != epoch.load())
-        return;
-
-    // Moving an AudioBuffer does not allocate; the convolver's own queue
-    // builds the new engine in the background and crossfades to it.
-    direct.loadImpulseResponse (std::move (pending.direct), sampleRate,
-                                Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-
-    if (pending.crossNeeded || crossActive)
-    {
-        cross.loadImpulseResponse (std::move (pending.cross), sampleRate,
-                                   Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-        crossActive = true;
-    }
-
-    for (size_t i = 0; i < others.size() && i < pending.others.size(); ++i)
-        others[i]->loadImpulseResponse (std::move (pending.others[i]), sampleRate,
-                                        Conv::Stereo::yes, Conv::Trim::no, Conv::Normalise::no);
-}
-
-void PhaseFirEngine::process (juce::AudioBuffer<float>& buffer)
+void PhaseFirEngine::updateKernelsNow()
 {
     if (! prepared)
         return;
 
-    installPendingKernels();
-
-    const int numCh = juce::jmin (buffer.getNumChannels(), numChannels);
-    const int total = buffer.getNumSamples();
-    juce::dsp::AudioBlock<float> whole (buffer);
-
-    for (int start = 0; start < total; start += maxBlockSize)
+    const int request = requestCounter.load();
+    auto set = designKernels();
+    if (set == nullptr)
     {
-        const int len = juce::jmin (maxBlockSize, total - start);
-        auto block = whole.getSubBlock ((size_t) start, (size_t) len);
+        installedRequest = juce::jmax (installedRequest, request); // nothing to design
+        return;
+    }
 
-        if (numCh >= 2)
+    set->request = request;
+    if (set->epoch != epoch.load() || set->partitionSize != partitionSize)
+        return;
+
+    install (set, true);
+    set.reset();   // the replaced set; we are not on a real-time thread
+}
+
+void PhaseFirEngine::install (std::unique_ptr<KernelSet>& incoming, bool allowCrossfade)
+{
+    // incoming <- the set no longer needed (freed by the caller's owner)
+    const bool fade = allowCrossfade && samplesSinceReset > 0 && current != nullptr;
+
+    std::swap (previous, current);        // previous = old current
+    std::swap (current, incoming);        // current = new, incoming = old previous
+    std::swap (accumPrevious, accumCurrent);
+
+    installedRequest = juce::jmax (installedRequest, current->request);
+    if (current->crossNeeded)
+        crossActive = true;
+
+    computeAccumulator (*current, accumCurrent);
+    crossfadePos = fade ? 0 : crossfadeLength;
+    if (! fade)
+    {
+        // previous is unused; hand it back too (incoming may hold the older one)
+        if (incoming == nullptr)
+            std::swap (incoming, previous);
+    }
+}
+
+void PhaseFirEngine::installPendingKernels()
+{
+    if (isCrossfading())
+        return;   // finish the current crossfade first
+
+    const juce::SpinLock::ScopedTryLockType lock (pendingLock);
+    if (! lock.isLocked() || pending == nullptr || retired != nullptr)
+        return;
+
+    if (pending->epoch != epoch.load() || pending->partitionSize != partitionSize
+        || pending->request <= installedRequest)
+    {
+        retired = std::move (pending);
+        retiredWaiting.store (true);
+        return;
+    }
+
+    // No allocation or deallocation here: the replaced set goes to `retired`,
+    // which the kernel thread frees.
+    install (pending, true);
+    retired = std::move (pending);
+    retiredWaiting.store (true);
+}
+
+void PhaseFirEngine::computeAccumulator (const KernelSet& set, std::vector<std::vector<Complex>>& accum)
+{
+    const int numCh = numChannels;
+    const int bins = numBins;
+
+    auto mac = [bins] (Complex* acc, const Complex* x, const Complex* h)
+    {
+        for (int k = 0; k < bins; ++k)
+            acc[k] += x[k] * h[k];
+    };
+
+    for (int o = 0; o < numCh; ++o)
+    {
+        auto* acc = accum[(size_t) o].data();
+        std::fill (acc, acc + bins, Complex {});
+
+        for (int p = 1; p < set.numPartitions; ++p)
         {
-            auto lr = block.getSubsetChannelBlock (0, 2);
-            juce::dsp::AudioBlock<float> sc (scratch.getArrayOfWritePointers(), 2, (size_t) len);
+            const int slot = (ringIndex - p + maxPartitions) % maxPartitions;
+            const size_t hOff = (size_t) (p * bins);
+            const size_t xOff = (size_t) (slot * bins);
 
-            if (crossActive)
+            if (numCh >= 2 && o < 2)
             {
-                // Swap so the cross IR's channel 0 (R->L) sees R and its
-                // channel 1 (L->R) sees L.
-                sc.getSingleChannelBlock (0).copyFrom (lr.getSingleChannelBlock (1));
-                sc.getSingleChannelBlock (1).copyFrom (lr.getSingleChannelBlock (0));
-                juce::dsp::ProcessContextReplacing<float> cc (sc);
-                cross.process (cc);
+                mac (acc, fdl[(size_t) o].data() + xOff, set.spectra[o == 0 ? kDL : kDR].data() + hOff);
+                if (set.crossNeeded)
+                    mac (acc, fdl[(size_t) (1 - o)].data() + xOff, set.spectra[o == 0 ? kXL : kXR].data() + hOff);
             }
-
-            juce::dsp::ProcessContextReplacing<float> dc (lr);
-            direct.process (dc);
-
-            if (crossActive)
-                lr.add (sc);
-
-            for (int ch = 2, k = 0; ch < numCh && k < (int) others.size(); ch += 2, ++k)
+            else
             {
-                auto sub = block.getSubsetChannelBlock ((size_t) ch, (size_t) juce::jmin (2, numCh - ch));
-                juce::dsp::ProcessContextReplacing<float> oc (sub);
-                others[(size_t) k]->process (oc);
+                mac (acc, fdl[(size_t) o].data() + xOff, set.spectra[kST].data() + hOff);
             }
-        }
-        else if (numCh == 1 && ! others.empty())
-        {
-            auto mono = block.getSubsetChannelBlock (0, 1);
-            juce::dsp::ProcessContextReplacing<float> mc (mono);
-            others[0]->process (mc);
         }
     }
 }
 
+void PhaseFirEngine::renderOutput (const KernelSet& set, const std::vector<Complex>& accum, int o,
+                                   int numCh, int offset, int n, float* dest)
+{
+    const int B = partitionSize;
+    const int bins = numBins;
+    auto* spec = reinterpret_cast<Complex*> (fftWork.data());
+    std::copy (accum.begin(), accum.end(), spec);
+    std::fill (fftWork.begin() + 2 * bins, fftWork.end(), 0.0f);
+
+    const size_t xOff = (size_t) (ringIndex * bins);
+    auto mac = [&] (const Complex* x, const Complex* h)
+    {
+        for (int k = 0; k < bins; ++k)
+            spec[k] += x[k] * h[k];
+    };
+
+    if (numCh >= 2 && o < 2)
+    {
+        mac (fdl[(size_t) o].data() + xOff, set.spectra[o == 0 ? kDL : kDR].data());
+        if (set.crossNeeded)
+            mac (fdl[(size_t) (1 - o)].data() + xOff, set.spectra[o == 0 ? kXL : kXR].data());
+    }
+    else
+    {
+        mac (fdl[(size_t) o].data() + xOff, set.spectra[kST].data());
+    }
+
+    fft->performRealOnlyInverseTransform (fftWork.data());
+    std::copy (fftWork.begin() + B + offset, fftWork.begin() + B + offset + n, dest);
+}
+
+void PhaseFirEngine::processChunk (juce::AudioBuffer<float>& buffer, int numCh, int start, int n)
+{
+    const int B = partitionSize;
+    const int bins = numBins;
+
+    // 1. Input spectra of [previous partition | current partition so far]
+    for (int c = 0; c < numCh; ++c)
+    {
+        auto& cur = curBlock[(size_t) c];
+        std::copy (buffer.getReadPointer (c) + start, buffer.getReadPointer (c) + start + n,
+                   cur.begin() + inputPos);
+
+        std::copy (prevBlock[(size_t) c].begin(), prevBlock[(size_t) c].end(), fftWork.begin());
+        std::copy (cur.begin(), cur.end(), fftWork.begin() + B);
+        std::fill (fftWork.begin() + 2 * B, fftWork.end(), 0.0f);
+        fft->performRealOnlyForwardTransform (fftWork.data(), true);
+        const auto* spec = reinterpret_cast<const Complex*> (fftWork.data());
+        std::copy (spec, spec + bins, fdl[(size_t) c].begin() + ringIndex * bins);
+    }
+
+    // 2. Older partitions, once per partition period
+    if (! accumValid)
+    {
+        computeAccumulator (*current, accumCurrent);
+        if (isCrossfading())
+            computeAccumulator (*previous, accumPrevious);
+        accumValid = true;
+    }
+
+    // 3. Outputs (all inputs captured above, so in-place cross terms are safe)
+    const bool fading = isCrossfading();
+    for (int o = 0; o < numCh; ++o)
+    {
+        auto* out = buffer.getWritePointer (o) + start;
+        if (! fading)
+        {
+            renderOutput (*current, accumCurrent[(size_t) o], o, numCh, inputPos, n, out);
+            continue;
+        }
+
+        renderOutput (*current, accumCurrent[(size_t) o], o, numCh, inputPos, n, outCurrent.data());
+        renderOutput (*previous, accumPrevious[(size_t) o], o, numCh, inputPos, n, outPrevious.data());
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = juce::jmin (1.0f, (float) (crossfadePos + i) / (float) crossfadeLength);
+            out[i] = outPrevious[(size_t) i] + g * (outCurrent[(size_t) i] - outPrevious[(size_t) i]);
+        }
+    }
+
+    if (fading)
+        crossfadePos = juce::jmin (crossfadeLength, crossfadePos + n);
+
+    inputPos += n;
+    if (inputPos == B)
+    {
+        for (int c = 0; c < numCh; ++c)
+        {
+            std::swap (prevBlock[(size_t) c], curBlock[(size_t) c]);
+            std::fill (curBlock[(size_t) c].begin(), curBlock[(size_t) c].end(), 0.0f);
+        }
+        ringIndex = (ringIndex + 1) % maxPartitions;
+        inputPos = 0;
+        accumValid = false;
+    }
+}
+
+void PhaseFirEngine::process (juce::AudioBuffer<float>& buffer)
+{
+    if (! prepared || current == nullptr)
+        return;
+
+    if (nonRealtime.load())
+    {
+        // Offline: deterministic. Design and install outstanding kernels
+        // right here (after any crossfade in progress has finished).
+        if (installedRequest < requestCounter.load() && ! isCrossfading())
+            updateKernelsNow();
+    }
+    else
+    {
+        installPendingKernels();
+    }
+
+    const int numCh = juce::jmin (buffer.getNumChannels(), numChannels);
+    const int total = buffer.getNumSamples();
+
+    for (int start = 0; start < total;)
+    {
+        const int n = juce::jmin (total - start, partitionSize - inputPos);
+        processChunk (buffer, numCh, start, n);
+        start += n;
+
+        // Offline: a change requested while crossfading is applied as soon
+        // as that crossfade ends, not one host block later.
+        if (nonRealtime.load() && ! isCrossfading() && installedRequest < requestCounter.load()
+            && start < total)
+            updateKernelsNow();
+    }
+
+    samplesSinceReset += total;
+}
+
 void PhaseFirEngine::designLinear (int n, const std::array<std::vector<double>, kNumGroups>& db,
-                                   KernelSet& out) const
+                                   TimeKernels& out) const
 {
     const int bins = n / 2 + 1;
     std::vector<double> dl ((size_t) bins), dr ((size_t) bins), xl ((size_t) bins),
@@ -308,17 +499,12 @@ void PhaseFirEngine::designLinear (int n, const std::array<std::vector<double>, 
     zeroPhaseKernel (xr, out.cross.getWritePointer (1), n, fft);
     out.crossNeeded = maxDiff > 1.0e-7;
 
-    std::vector<float> stKernel ((size_t) n);
-    zeroPhaseKernel (st, stKernel.data(), n, fft);
-    for (auto& b : out.others)
-    {
-        b.setSize (1, n);
-        b.copyFrom (0, 0, stKernel.data(), n);
-    }
+    out.stereo.assign ((size_t) n, 0.0f);
+    zeroPhaseKernel (st, out.stereo.data(), n, fft);
 }
 
 void PhaseFirEngine::designMinimum (int n, const std::array<std::vector<double>, kNumGroups>& db,
-                                    KernelSet& out) const
+                                    TimeKernels& out) const
 {
     // Minimum-phase spectrum of each group via the real cepstrum on a grid
     // 4x longer than the kernel, so the low-frequency shape survives.
@@ -392,50 +578,40 @@ void PhaseFirEngine::designMinimum (int n, const std::array<std::vector<double>,
     toKernel (xr, out.cross.getWritePointer (1));
     out.crossNeeded = maxDiff > 1.0e-7f;
 
-    std::vector<float> stKernel ((size_t) n);
-    toKernel (spec[kStereo], stKernel.data());
-    for (auto& buf : out.others)
-    {
-        buf.setSize (1, n);
-        buf.copyFrom (0, 0, stKernel.data(), n);
-    }
+    out.stereo.assign ((size_t) n, 0.0f);
+    toKernel (spec[kStereo], out.stereo.data());
 }
 
-void PhaseFirEngine::designKernels()
+std::unique_ptr<PhaseFirEngine::KernelSet> PhaseFirEngine::designKernels()
 {
-    KernelSet set;
+    std::lock_guard<std::mutex> lock (callbackMutex);
+    if (! magnitudeCallback || sampleRate <= 0.0)
+        return nullptr;
+
+    const int n = kernelSize.load();
+    const int fftSize = (phase == Phase::Linear) ? n : n * 4;
+    const int bins = fftSize / 2 + 1;
+
+    std::vector<double> freqs ((size_t) bins);
+    for (int k = 0; k < bins; ++k)
+        freqs[(size_t) k] = (double) k * sampleRate / (double) fftSize;
+
+    std::array<std::vector<double>, kNumGroups> db;
+    for (int grp = 0; grp < kNumGroups; ++grp)
     {
-        std::lock_guard<std::mutex> lock (callbackMutex);
-        if (! magnitudeCallback || sampleRate <= 0.0)
-            return;
-
-        const int n = kernelSize.load();
-        const int fftSize = (phase == Phase::Linear) ? n : n * 4;
-        const int bins = fftSize / 2 + 1;
-
-        std::vector<double> freqs ((size_t) bins);
-        for (int k = 0; k < bins; ++k)
-            freqs[(size_t) k] = (double) k * sampleRate / (double) fftSize;
-
-        std::array<std::vector<double>, kNumGroups> db;
-        for (int grp = 0; grp < kNumGroups; ++grp)
-        {
-            db[(size_t) grp].assign ((size_t) bins, 0.0);
-            magnitudeCallback (grp, freqs.data(), db[(size_t) grp].data(), bins);
-        }
-
-        set.others.resize ((size_t) numOtherConvolvers());
-        set.epoch = epoch.load();
-
-        if (phase == Phase::Linear)
-            designLinear (n, db, set);
-        else
-            designMinimum (n, db, set);
+        db[(size_t) grp].assign ((size_t) bins, 0.0);
+        magnitudeCallback (grp, freqs.data(), db[(size_t) grp].data(), bins);
     }
 
-    const juce::SpinLock::ScopedLockType lock (pendingLock);
-    pending = std::move (set);
-    pendingReady = true;
+    TimeKernels tk;
+    if (phase == Phase::Linear)
+        designLinear (n, db, tk);
+    else
+        designMinimum (n, db, tk);
+
+    auto set = partition (tk, n);
+    set->epoch = epoch.load();
+    return set;
 }
 
 void PhaseFirEngine::KernelThread::run()
@@ -445,10 +621,30 @@ void PhaseFirEngine::KernelThread::run()
         if (engine.kernelUpdateRequested.exchange (false, std::memory_order_acquire))
         {
             const int request = engine.requestCounter.load();
-            engine.designKernels();
+            auto set = engine.designKernels();
+            std::unique_ptr<KernelSet> toFree;
+
+            if (set != nullptr)
+            {
+                set->request = request;
+                const juce::SpinLock::ScopedLockType lock (engine.pendingLock);
+                toFree = std::move (engine.pending);   // superseded, never installed
+                engine.pending = std::move (set);
+            }
+
             engine.designedCounter.store (request);
         }
 
-        wait (100);
+        {
+            // Free sets the audio thread has finished with.
+            std::unique_ptr<KernelSet> toFree;
+            {
+                const juce::SpinLock::ScopedLockType lock (engine.pendingLock);
+                toFree = std::move (engine.retired);
+                engine.retiredWaiting.store (false);
+            }
+        }
+
+        wait (engine.retiredWaiting.load() ? 5 : 50);
     }
 }

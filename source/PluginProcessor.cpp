@@ -77,6 +77,13 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     processingChain.setOversamplingFactor ((int) rawOversample->load());
     setLatencySamples (processingChain.getLatencyInSamples());
 
+    // Natural/Linear Phase: design the FIR kernels for the current settings
+    // now, so the first processed block is already correct (they used to
+    // arrive from a background thread some blocks later).
+    pushBandParameters();
+    processingChain.setNonRealtime (isNonRealtime());
+    processingChain.updatePhaseKernelsNow();
+
     fftProcessorPre.prepare (sampleRate, samplesPerBlock);
     fftProcessorPost.prepare (sampleRate, samplesPerBlock);
 
@@ -133,6 +140,26 @@ bool AdvancedEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
     return true;
 }
 
+void AdvancedEQProcessor::pushBandParameters()
+{
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+    {
+        auto params = bandAttachments[(size_t) i].getCurrentParameters();
+        processingChain.updateBand (i, params);
+
+        // Spectral dynamics (separate from IIR cascade path)
+        auto* band = processingChain.getBand (i);
+        if (band != nullptr)
+        {
+            band->setSpectralDynamics (
+                bandAttachments[(size_t) i].getSpectralEnabled(),
+                bandAttachments[(size_t) i].getSpectralThreshold(),
+                bandAttachments[(size_t) i].getSpectralRange(),
+                bandAttachments[(size_t) i].getSpectralRatio());
+        }
+    }
+}
+
 void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                          juce::MidiBuffer& midiMessages)
 {
@@ -164,23 +191,10 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     }
 
     // Read parameters and update DSP (lock-free via atomic reads)
-    for (int i = 0; i < Constants::kMaxBands; ++i)
-    {
-        auto params = bandAttachments[(size_t) i].getCurrentParameters();
-        processingChain.updateBand (i, params);
+    pushBandParameters();
 
-        // Spectral dynamics (separate from IIR cascade path)
-        auto* band = processingChain.getBand (i);
-        if (band != nullptr)
-        {
-            band->setSpectralDynamics (
-                bandAttachments[(size_t) i].getSpectralEnabled(),
-                bandAttachments[(size_t) i].getSpectralThreshold(),
-                bandAttachments[(size_t) i].getSpectralRange(),
-                bandAttachments[(size_t) i].getSpectralRatio());
-        }
-    }
-
+    // Offline renders make the phase-mode kernels synchronous (deterministic)
+    processingChain.setNonRealtime (isNonRealtime());
     processingChain.commitParameterChanges();
 
     // Publish band data to instance registry for collision detection

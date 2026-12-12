@@ -155,6 +155,16 @@ public:
      */
     void commitParameterChanges();
 
+    /** Offline rendering (AudioProcessor::isNonRealtime()): parameter
+        commits and the Natural/Linear Phase kernels become synchronous, so a
+        render as fast as possible is sample-accurate from the first block. */
+    void setNonRealtime (bool shouldBeNonRealtime);
+
+    /** Commits pending parameter changes and designs/installs the current
+        phase mode's FIR kernels on the calling thread. For prepareToPlay()
+        (not the real-time audio thread). */
+    void updatePhaseKernelsNow();
+
     /**
      * @brief Enable or disable analog-mode processing globally.
      *
@@ -255,6 +265,8 @@ private:
     int targetCharacterMode = 0;
     juce::SpinLock responseLock;
     bool responseDirty = true;
+    bool nonRealtime = false;
+    void commitLocked(); // commitParameterChanges() body, responseLock held
     float cachedAutoGainDb = 0.0f;
 
     std::array<EqBand, Constants::kMaxBands> bands;

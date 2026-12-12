@@ -229,9 +229,22 @@ void ProcessingChain::commitParameterChanges()
     if (! responseDirty)
         return;
 
+    // Real time: try-lock (the kernel thread may be reading; retry next
+    // block). Offline: wait for it, so this block's kernels are up to date.
     const juce::SpinLock::ScopedTryLockType lock (responseLock);
     if (! lock.isLocked())
-        return; // kernel thread is reading; try again next block
+    {
+        if (! nonRealtime)
+            return;
+        const juce::SpinLock::ScopedLockType blocking (responseLock);
+        commitLocked();
+        return;
+    }
+    commitLocked();
+}
+
+void ProcessingChain::commitLocked()
+{
 
     for (int i = 0; i < Constants::kMaxBands; ++i)
     {
@@ -257,6 +270,28 @@ void ProcessingChain::commitParameterChanges()
         naturalPhaseEngine.requestKernelUpdate();
     else if (currentProcessingMode == 2)
         linearPhaseEngine.requestKernelUpdate();
+}
+
+void ProcessingChain::setNonRealtime (bool shouldBeNonRealtime)
+{
+    nonRealtime = shouldBeNonRealtime;
+    linearPhaseEngine.setNonRealtime (shouldBeNonRealtime);
+    naturalPhaseEngine.setNonRealtime (shouldBeNonRealtime);
+}
+
+void ProcessingChain::updatePhaseKernelsNow()
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (responseLock);
+        for (int i = 0; i < Constants::kMaxBands; ++i)
+            lastSpectral[(size_t) i] = bands[(size_t) i].isSpectralEnabled();
+        commitLocked();
+    }
+
+    if (currentProcessingMode == 1)
+        naturalPhaseEngine.updateKernelsNow();
+    else if (currentProcessingMode == 2)
+        linearPhaseEngine.updateKernelsNow();
 }
 
 void ProcessingChain::setProcessingMode (int mode)
