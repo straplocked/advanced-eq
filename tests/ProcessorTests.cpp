@@ -459,3 +459,34 @@ public:
 };
 
 static SpectralDynamicsTests spectralDynamicsTests;
+
+class ABStateTests : public juce::UnitTest
+{
+public:
+    ABStateTests() : juce::UnitTest ("A/B state", "AdvancedEQ") {}
+
+    void runTest() override
+    {
+        beginTest ("A/B slots survive a session save/restore");
+        AdvancedEQProcessor a;
+        auto gainId = ParamIDs::bandParam (0, ParamIDs::kGain);
+        setParam (a, gainId, 3.0f);         // slot A: +3
+        a.toggleAB();                       // -> B (copy of defaults: B empty, stays +3)
+        setParam (a, gainId, -5.0f);        // slot B: -5
+        expect (! a.isSlotA());
+
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+
+        AdvancedEQProcessor b;
+        b.setStateInformation (mb.getData(), (int) mb.getSize());
+        auto gain = [&] { return b.getAPVTS().getRawParameterValue (gainId)->load(); };
+        expect (! b.isSlotA(), "active slot B should be restored");
+        expectWithinAbsoluteError (gain(), -5.0f, 0.01f);
+        b.toggleAB();
+        expect (b.isSlotA());
+        expectWithinAbsoluteError (gain(), 3.0f, 0.01f, "slot A contents should be restored");
+    }
+};
+
+static ABStateTests abStateTests;

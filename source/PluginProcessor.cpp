@@ -338,31 +338,35 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
 void AdvancedEQProcessor::toggleAB()
 {
+    const juce::ScopedLock sl (abLock);
+
     // Save current state into active slot, restore the other
     if (currentSlotIsA)
     {
         stateSlotA = apvts.copyState();
         if (stateSlotB.isValid())
-            apvts.replaceState (stateSlotB);
+            apvts.replaceState (stateSlotB.createCopy());
         currentSlotIsA = false;
     }
     else
     {
         stateSlotB = apvts.copyState();
         if (stateSlotA.isValid())
-            apvts.replaceState (stateSlotA);
+            apvts.replaceState (stateSlotA.createCopy());
         currentSlotIsA = true;
     }
 }
 
 void AdvancedEQProcessor::copyAtoB()
 {
+    const juce::ScopedLock sl (abLock);
     stateSlotA = apvts.copyState();
     stateSlotB = stateSlotA.createCopy();
 }
 
 void AdvancedEQProcessor::copyBtoA()
 {
+    const juce::ScopedLock sl (abLock);
     stateSlotB = apvts.copyState();
     stateSlotA = stateSlotB.createCopy();
 }
@@ -378,6 +382,18 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     // Append MIDI mappings to the state tree
     state.appendChild (midiLearnManager.getState(), nullptr);
+
+    // Persist A/B compare: which slot is active and the inactive slot's state
+    // (it used to be lost on session reload).
+    {
+        const juce::ScopedLock sl (abLock);
+        juce::ValueTree ab (kABStateId);
+        ab.setProperty ("activeSlot", currentSlotIsA ? "A" : "B", nullptr);
+        const auto& other = currentSlotIsA ? stateSlotB : stateSlotA;
+        if (other.isValid())
+            ab.appendChild (other.createCopy(), nullptr);
+        state.appendChild (ab, nullptr);
+    }
 
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     copyXmlToBinary (*xml, destData);
@@ -397,6 +413,24 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
         {
             midiLearnManager.setState (midiTree);
             newState.removeChild (midiTree, nullptr);
+        }
+
+        // Restore A/B compare slots
+        {
+            const juce::ScopedLock sl (abLock);
+            auto abTree = newState.getChildWithName (kABStateId);
+            currentSlotIsA = true;
+            stateSlotA = {};
+            stateSlotB = {};
+
+            if (abTree.isValid())
+            {
+                currentSlotIsA = abTree.getProperty ("activeSlot", "A").toString() != "B";
+                auto other = abTree.getChildWithName (apvts.state.getType());
+                if (other.isValid())
+                    (currentSlotIsA ? stateSlotB : stateSlotA) = other.createCopy();
+                newState.removeChild (abTree, nullptr);
+            }
         }
 
         apvts.replaceState (newState);

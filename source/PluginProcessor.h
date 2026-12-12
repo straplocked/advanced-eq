@@ -82,7 +82,10 @@ private:
     juce::AudioProcessorValueTreeState apvts;
     PresetManager presetManager;
 
-    // A/B comparison
+    // A/B comparison (guarded: hosts may call get/setStateInformation off
+    // the message thread)
+    static inline const juce::Identifier kABStateId { "ABCompare" };
+    juce::CriticalSection abLock;
     juce::ValueTree stateSlotA;
     juce::ValueTree stateSlotB;
     bool currentSlotIsA = true;

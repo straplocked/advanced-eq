@@ -64,6 +64,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
         processor.toggleAB();
         abToggleButton.setButtonText (processor.isSlotA() ? "A" : "B");
     };
+    abToggleButton.setButtonText (processor.isSlotA() ? "A" : "B"); // slot is restored with the session
     addAndMakeVisible (abToggleButton);
 
     copyABButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
