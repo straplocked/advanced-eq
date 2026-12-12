@@ -13,8 +13,10 @@ using namespace juce::gl;
 // GLSL shaders — no version directive for maximum compatibility (GL 2.0+)
 static const char* vertexShaderSource =
     "attribute vec2 position;\n"
+    "varying float vY;\n"
     "void main()\n"
     "{\n"
+    "    vY = position.y;\n"
     "    gl_Position = vec4 (position.x * 2.0 - 1.0,\n"
     "                        1.0 - position.y * 2.0,\n"
     "                        0.0, 1.0);\n"
@@ -22,16 +24,21 @@ static const char* vertexShaderSource =
 
 static const char* fragmentShaderSource =
     "uniform vec4 colour;\n"
+    "uniform vec4 colourBottom;\n"
+    "uniform float gradient;\n"
+    "varying float vY;\n"
     "void main()\n"
     "{\n"
-    "    gl_FragColor = colour;\n"
+    "    gl_FragColor = mix (colour, colourBottom, gradient * clamp (vY, 0.0, 1.0));\n"
     "}\n";
 
 // ---- Construction / Destruction ----
 
 CurveDisplayRenderer::CurveDisplayRenderer (EqCurveDisplay& owner)
-    : display (owner)
 {
+    // The viewport now arrives via updateViewport(), so the GL thread never
+    // has to touch the owning component.
+    juce::ignoreUnused (owner);
 }
 
 CurveDisplayRenderer::~CurveDisplayRenderer() = default;
@@ -50,6 +57,8 @@ void CurveDisplayRenderer::openGLContextClosing()
 {
     shadersReady.store (false, std::memory_order_release);
     colourUniform.reset();
+    colourBottomUniform.reset();
+    gradientUniform.reset();
     shader.reset();
     positionAttribute = -1;
 
@@ -79,6 +88,8 @@ bool CurveDisplayRenderer::createShaders()
 
     shader = std::move (newShader);
     colourUniform = std::make_unique<juce::OpenGLShaderProgram::Uniform> (*shader, "colour");
+    colourBottomUniform = std::make_unique<juce::OpenGLShaderProgram::Uniform> (*shader, "colourBottom");
+    gradientUniform = std::make_unique<juce::OpenGLShaderProgram::Uniform> (*shader, "gradient");
     positionAttribute = glGetAttribLocation (shader->getProgramID(), "position");
 
     return positionAttribute >= 0;
@@ -183,6 +194,20 @@ void CurveDisplayRenderer::setColour (juce::Colour c)
     if (colourUniform != nullptr)
         colourUniform->set (c.getFloatRed(), c.getFloatGreen(),
                             c.getFloatBlue(), c.getFloatAlpha());
+    if (gradientUniform != nullptr)
+        gradientUniform->set (0.0f);
+}
+
+void CurveDisplayRenderer::setGradient (juce::Colour top, juce::Colour bottom)
+{
+    if (colourUniform != nullptr)
+        colourUniform->set (top.getFloatRed(), top.getFloatGreen(),
+                            top.getFloatBlue(), top.getFloatAlpha());
+    if (colourBottomUniform != nullptr)
+        colourBottomUniform->set (bottom.getFloatRed(), bottom.getFloatGreen(),
+                                  bottom.getFloatBlue(), bottom.getFloatAlpha());
+    if (gradientUniform != nullptr)
+        gradientUniform->set (1.0f);
 }
 
 void CurveDisplayRenderer::uploadAndDraw (const float* vertices, int numFloats,
@@ -328,13 +353,14 @@ void CurveDisplayRenderer::drawGridGL (const GridData& grid)
 
 void CurveDisplayRenderer::drawSpectrumGL (const SpectrumData& spectrum)
 {
-    auto drawSpectrumFill = [this] (const std::vector<float>& vertices, juce::Colour colour)
+    auto drawBody = [this] (const std::vector<float>& vertices,
+                            juce::Colour top, juce::Colour bottom, juce::Colour stroke, float width)
     {
-        int numPoints = (int) vertices.size() / 2;
+        const int numPoints = (int) vertices.size() / 2;
         if (numPoints < 2)
             return;
 
-        // Build triangle strip: curve point → bottom edge
+        // Triangle strip: curve point -> bottom edge, with a vertical gradient
         std::vector<float> fillVerts ((size_t) numPoints * 4);
         for (int i = 0; i < numPoints; ++i)
         {
@@ -344,20 +370,36 @@ void CurveDisplayRenderer::drawSpectrumGL (const SpectrumData& spectrum)
             fillVerts[(size_t) (i * 4 + 3)] = 1.0f;  // bottom edge
         }
 
-        // Fill
-        setColour (colour);
+        setGradient (top, bottom);
         uploadAndDraw (fillVerts.data(), (int) fillVerts.size(), GL_TRIANGLE_STRIP);
 
-        // Top edge stroke
-        setColour (colour.withMultipliedAlpha (1.5f));
-        uploadAndDraw (vertices.data(), (int) vertices.size(), GL_LINE_STRIP);
+        setColour (stroke);
+        uploadAndDraw (vertices.data(), (int) vertices.size(), GL_LINE_STRIP, width);
     };
 
     if (spectrum.hasPreData && ! spectrum.preVertices.empty())
-        drawSpectrumFill (spectrum.preVertices, spectrum.preColour);
+        drawBody (spectrum.preVertices, spectrum.preFillTop, spectrum.preFillBottom,
+                  spectrum.preStroke, 1.0f);
 
     if (spectrum.hasPostData && ! spectrum.postVertices.empty())
-        drawSpectrumFill (spectrum.postVertices, spectrum.postColour);
+    {
+        // Ghost trails (oldest first so the newest sits on top)
+        for (auto it = spectrum.trails.rbegin(); it != spectrum.trails.rend(); ++it)
+        {
+            setColour (it->colour);
+            uploadAndDraw (it->vertices.data(), (int) it->vertices.size(), GL_LINE_STRIP, 1.0f);
+        }
+
+        drawBody (spectrum.postVertices, spectrum.postFillTop, spectrum.postFillBottom,
+                  spectrum.postStroke, 1.25f);
+
+        if (! spectrum.peakVertices.empty())
+        {
+            setColour (spectrum.peakColour);
+            uploadAndDraw (spectrum.peakVertices.data(), (int) spectrum.peakVertices.size(),
+                           GL_LINE_STRIP, 1.0f);
+        }
+    }
 }
 
 void CurveDisplayRenderer::drawCurvesGL (const CurveData& curves)

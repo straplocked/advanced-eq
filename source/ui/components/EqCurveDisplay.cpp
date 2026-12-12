@@ -26,6 +26,8 @@ EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p)
 
     spectrumAnalyzerPre.prepare (Constants::kCurveResolution);
     spectrumAnalyzerPost.prepare (Constants::kCurveResolution);
+    visualiserPre.prepare (Constants::kCurveResolution, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB);
+    visualiserPost.prepare (Constants::kCurveResolution, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB);
     previewFilter.prepare (44100.0);
 
     // Create GL renderer for hardware-accelerated curve display
@@ -131,10 +133,18 @@ void EqCurveDisplay::timerCallback()
         float h = (float) getHeight();
         if (w > 0 && h > 0)
         {
-            spectrumAnalyzerPre.update (processor.getFFTProcessorPre(), w, h);
-            spectrumAnalyzerPost.update (processor.getFFTProcessorPost(), w, h);
+            if (spectrumAnalyzerPre.update (processor.getFFTProcessorPre(), w, h))
+                visualiserPre.pushFrame (spectrumAnalyzerPre.getSmoothedMagnitudes().data(),
+                                         spectrumAnalyzerPre.getNumPoints());
+            if (spectrumAnalyzerPost.update (processor.getFFTProcessorPost(), w, h))
+                visualiserPost.pushFrame (spectrumAnalyzerPost.getSmoothedMagnitudes().data(),
+                                          spectrumAnalyzerPost.getNumPoints());
         }
     }
+
+    const float dt = 1.0f / (float) Constants::kUITimerHz;
+    visualiserPre.tick (dt);
+    visualiserPost.tick (dt);
 
     if (useOpenGL && glRenderer != nullptr)
         prepareGLData();
@@ -323,6 +333,10 @@ void EqCurveDisplay::paint (juce::Graphics& g)
 
     drawBandHandles (g);
     drawTooltip (g);
+    if (auto* onParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
+        onParam != nullptr && onParam->load() >= 0.5f)
+        visualiserPost.paintFrozenOverlay (g, getLocalBounds().toFloat(), postStyle(),
+                                           [this] (int i) { return frequencyForDisplayPoint (i); });
     drawFrequencyLabels (g);
     drawGainLabels (g);
     drawRangeButtons (g);
@@ -359,8 +373,9 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
     auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
     if (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f)
     {
-        drawSpectrum (g, spectrumAnalyzerPre, ColourPalette::spectrumPre());
-        drawSpectrum (g, spectrumAnalyzerPost, ColourPalette::spectrumPost());
+        auto area = getLocalBounds().toFloat();
+        visualiserPre.paint (g, area, preStyle());
+        visualiserPost.paint (g, area, postStyle());
     }
 
     drawBandCurves (g);
@@ -371,6 +386,10 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
     drawCompositeCurve (g);
     drawBandHandles (g);
     drawTooltip (g);
+    if (auto* onParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
+        onParam != nullptr && onParam->load() >= 0.5f)
+        visualiserPost.paintFrozenOverlay (g, getLocalBounds().toFloat(), postStyle(),
+                                           [this] (int i) { return frequencyForDisplayPoint (i); });
     drawFrequencyLabels (g);
     drawGainLabels (g);
     drawRangeButtons (g);
@@ -751,23 +770,40 @@ void EqCurveDisplay::drawBandHandles (juce::Graphics& g)
     }
 }
 
-void EqCurveDisplay::drawSpectrum (juce::Graphics& g,
-                                    const SpectrumAnalyzer& analyzer,
-                                    juce::Colour colour)
+pfs::SpectrumVisualiser::Style EqCurveDisplay::preStyle() const
 {
-    const auto& fillPath = analyzer.getFillPath();
-    const auto& strokePath = analyzer.getPath();
+    // Pre-EQ: quiet neutral body, no trails/peaks, so the post spectrum leads
+    pfs::SpectrumVisualiser::Style st;
+    st.accent = ColourPalette::spectrumPre().withAlpha (1.0f);
+    st.fillTopAlpha = 0.22f;
+    st.fillBottomAlpha = 0.02f;
+    st.strokeAlpha = 0.35f;
+    st.strokeWidth = 1.0f;
+    st.trails = false;
+    st.peakHold = false;
+    return st;
+}
 
-    if (fillPath.isEmpty())
-        return;
+pfs::SpectrumVisualiser::Style EqCurveDisplay::postStyle() const
+{
+    pfs::SpectrumVisualiser::Style st;
+    st.accent = ColourPalette::spectrumPost().withAlpha (1.0f);
+    return st;
+}
 
-    // Filled area
-    g.setColour (colour);
-    g.fillPath (fillPath);
+float EqCurveDisplay::frequencyForDisplayPoint (int index) const
+{
+    if (index < 0 || index >= Constants::kCurveResolution)
+        return 0.0f;
+    return (float) frequencyPoints[(size_t) index];
+}
 
-    // Top edge stroke (slightly brighter)
-    g.setColour (colour.withMultipliedAlpha (1.5f));
-    g.strokePath (strokePath, juce::PathStrokeType (1.0f));
+void EqCurveDisplay::updateFreezeState()
+{
+    const bool frozen = analyzerFrozen || spectrumGrabHeld;
+    visualiserPre.setFrozen (frozen);
+    visualiserPost.setFrozen (frozen);
+    repaint();
 }
 
 void EqCurveDisplay::drawTooltip (juce::Graphics& g)
@@ -991,48 +1027,60 @@ void EqCurveDisplay::prepareGLData()
     // --- Spectrum Data ---
     {
         CurveDisplayRenderer::SpectrumData spectrum;
-        spectrum.preColour = ColourPalette::spectrumPre();
-        spectrum.postColour = ColourPalette::spectrumPost();
 
         auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
         bool analyzerOn = (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f);
 
         if (analyzerOn)
         {
-            // Convert pre-EQ spectrum to normalized vertices
-            auto& preMags = spectrumAnalyzerPre.getSmoothedMagnitudes();
-            int numPrePts = spectrumAnalyzerPre.getNumPoints();
-            if (numPrePts > 1 && (int) preMags.size() >= numPrePts)
+            auto toVertices = [] (const pfs::SpectrumVisualiser& vis, const std::vector<float>& dB,
+                                  std::vector<float>& out)
+            {
+                const int n = vis.getNumPoints();
+                out.resize ((size_t) n * 2);
+                for (int i = 0; i < n; ++i)
+                {
+                    out[(size_t) (i * 2)]     = (float) i / (float) (n - 1);
+                    out[(size_t) (i * 2 + 1)] = vis.dbToNormY (dB[(size_t) i]);
+                }
+            };
+
+            const auto pre = preStyle();
+            const auto post = postStyle();
+
+            if (visualiserPre.hasAnyData())
             {
                 spectrum.hasPreData = true;
-                spectrum.preVertices.resize ((size_t) numPrePts * 2);
-                for (int i = 0; i < numPrePts; ++i)
-                {
-                    float normX = (float) i / (float) (numPrePts - 1);
-                    // Map analyzer dB range to normalized Y
-                    float normalized = (preMags[(size_t) i] - Constants::kAnalyzerMinDB)
-                                     / (Constants::kAnalyzerMaxDB - Constants::kAnalyzerMinDB);
-                    float normY = juce::jlimit (0.0f, 1.0f, 1.0f - normalized);
-                    spectrum.preVertices[(size_t) (i * 2)] = normX;
-                    spectrum.preVertices[(size_t) (i * 2 + 1)] = normY;
-                }
+                toVertices (visualiserPre, visualiserPre.getLevels(), spectrum.preVertices);
+                spectrum.preFillTop    = pre.accent.withAlpha (pre.fillTopAlpha);
+                spectrum.preFillBottom = pre.accent.withAlpha (pre.fillBottomAlpha);
+                spectrum.preStroke     = pre.accent.withAlpha (pre.strokeAlpha);
             }
 
-            // Convert post-EQ spectrum to normalized vertices
-            auto& postMags = spectrumAnalyzerPost.getSmoothedMagnitudes();
-            int numPostPts = spectrumAnalyzerPost.getNumPoints();
-            if (numPostPts > 1 && (int) postMags.size() >= numPostPts)
+            if (visualiserPost.hasAnyData())
             {
                 spectrum.hasPostData = true;
-                spectrum.postVertices.resize ((size_t) numPostPts * 2);
-                for (int i = 0; i < numPostPts; ++i)
+                toVertices (visualiserPost, visualiserPost.getLevels(), spectrum.postVertices);
+                spectrum.postFillTop    = post.accent.withAlpha (post.fillTopAlpha);
+                spectrum.postFillBottom = post.accent.withAlpha (post.fillBottomAlpha);
+                spectrum.postStroke     = post.accent.withAlpha (post.strokeAlpha);
+
+                toVertices (visualiserPost, visualiserPost.getPeakHold(), spectrum.peakVertices);
+                spectrum.peakColour = post.peakColour.withAlpha (post.peakAlpha);
+
+                if (! visualiserPost.isFrozen())
                 {
-                    float normX = (float) i / (float) (numPostPts - 1);
-                    float normalized = (postMags[(size_t) i] - Constants::kAnalyzerMinDB)
-                                     / (Constants::kAnalyzerMaxDB - Constants::kAnalyzerMinDB);
-                    float normY = juce::jlimit (0.0f, 1.0f, 1.0f - normalized);
-                    spectrum.postVertices[(size_t) (i * 2)] = normX;
-                    spectrum.postVertices[(size_t) (i * 2 + 1)] = normY;
+                    for (int age = 0; age < pfs::SpectrumVisualiser::kNumTrails; ++age)
+                    {
+                        if (auto* trail = visualiserPost.getTrail (age))
+                        {
+                            CurveDisplayRenderer::SpectrumData::Trail t;
+                            toVertices (visualiserPost, *trail, t.vertices);
+                            t.colour = post.accent.withAlpha (post.trailAlpha
+                                                              * pfs::SpectrumVisualiser::trailFade (age));
+                            spectrum.trails.push_back (std::move (t));
+                        }
+                    }
                 }
             }
         }
@@ -1157,6 +1205,11 @@ void EqCurveDisplay::mouseDown (const juce::MouseEvent& e)
     }
     else
     {
+        // Hold-to-capture: freeze the analyser and label its peaks while the
+        // mouse is held, so the new band can be dragged onto a peak.
+        spectrumGrabHeld = true;
+        updateFreezeState();
+
         // Spectrum grab: check for spectrum peaks near click position
         float clickFreq = xToFrequency (pos.x);
         float peakFreq = spectrumAnalyzerPost.findNearestPeak (clickFreq, 0.3f);
@@ -1219,6 +1272,12 @@ void EqCurveDisplay::mouseUp (const juce::MouseEvent&)
         return;
     }
     isDragging = false;
+
+    if (spectrumGrabHeld)
+    {
+        spectrumGrabHeld = false;
+        updateFreezeState();
+    }
 }
 
 void EqCurveDisplay::mouseMove (const juce::MouseEvent& e)

@@ -70,12 +70,21 @@ public:
 
     struct SpectrumData
     {
+        struct Trail
+        {
+            std::vector<float> vertices;  // (x,y) pairs in normalized coords
+            juce::Colour colour;
+        };
+
         std::vector<float> preVertices;   // (x,y) pairs in normalized coords
         std::vector<float> postVertices;
+        std::vector<float> peakVertices;  // post peak-hold line
+        std::vector<Trail> trails;        // post ghost trails, newest first
         bool hasPreData = false;
         bool hasPostData = false;
-        juce::Colour preColour;
-        juce::Colour postColour;
+        juce::Colour preFillTop, preFillBottom, preStroke;
+        juce::Colour postFillTop, postFillBottom, postStroke;
+        juce::Colour peakColour;
     };
 
     // Thread-safe data update (called from message thread)
@@ -88,11 +97,12 @@ public:
     void updateViewport (juce::Rectangle<int> areaInTarget, int targetHeight);
 
 private:
-    EqCurveDisplay& display;
 
     // Shader program
     std::unique_ptr<juce::OpenGLShaderProgram> shader;
     std::unique_ptr<juce::OpenGLShaderProgram::Uniform> colourUniform;
+    std::unique_ptr<juce::OpenGLShaderProgram::Uniform> colourBottomUniform;
+    std::unique_ptr<juce::OpenGLShaderProgram::Uniform> gradientUniform;
     GLint positionAttribute = -1;
 
     // Single VBO for all drawing (re-uploaded each draw call)
@@ -119,6 +129,9 @@ private:
 
     // Helper to set uniform colour from juce::Colour
     void setColour (juce::Colour c);
+
+    // Vertical gradient (top of display -> bottom of display)
+    void setGradient (juce::Colour top, juce::Colour bottom);
 
     // Helper to upload vertices to VBO and draw
     void uploadAndDraw (const float* vertices, int numFloats, GLenum mode,
