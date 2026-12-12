@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 - Open source release under GPL-3.0-or-later
+- Linear Phase and Natural Phase now honour per-band Left/Right/Mid/Side placement, dynamic EQ, spectral dynamics, character, band solo, and process (and delay) every surround channel
 
 ## [0.1.0] - 2026-02-12
 

@@ -5,59 +5,16 @@
  */
 #pragma once
 
-#include "LinearPhaseEngine.h"
+#include "PhaseFirEngine.h"
 
 /**
- * Natural phase EQ engine.
- *
- * Mixed-phase approach: compute magnitude response, apply cepstral
- * minimum-phase reconstruction, blend between minimum-phase (at low
- * frequencies) and linear-phase (at high frequencies).
- *
- * Uses a shorter kernel than full linear phase → less latency, less pre-ringing.
+ * Natural phase EQ: minimum-phase FIR kernels (no added latency), built per
+ * placement group so the result matches the zero-latency path's magnitude
+ * *and* phase, including Left/Right/Mid/Side bands and surround channels.
+ * Fixed 4096-tap kernels.
  */
-class NaturalPhaseEngine
+class NaturalPhaseEngine : public PhaseFirEngine
 {
 public:
-    NaturalPhaseEngine();
-    ~NaturalPhaseEngine();
-
-    void prepare (double sampleRate, int maxBlockSize, int numChannels);
-    void reset();
-
-    void process (juce::AudioBuffer<float>& buffer);
-
-    /** Minimum-phase FIR: no added latency. */
-    int getLatencyInSamples() const { return 0; }
-
-    using MagnitudeCallback = LinearPhaseEngine::MagnitudeCallback;
-    void setMagnitudeCallback (MagnitudeCallback callback);
-    void requestKernelUpdate();
-
-private:
-    void generateKernel();
-    static void computeMinimumPhase (const std::vector<double>& magnitudesLinear,
-                                     std::vector<float>& impulseResponse);
-
-    double sampleRate = 44100.0;
-    int maxBlockSize = 512;
-    int numChannels = 2;
-    int kernelSize = 4096;
-
-    juce::dsp::Convolution convolver;
-    std::mutex kernelMutex;
-    MagnitudeCallback magnitudeCallback;
-    std::atomic<bool> kernelUpdateRequested { false };
-
-    class KernelThread : public juce::Thread
-    {
-    public:
-        KernelThread (NaturalPhaseEngine& owner) : juce::Thread ("NaturalPhaseKernel"), engine (owner) {}
-        void run() override;
-    private:
-        NaturalPhaseEngine& engine;
-    };
-
-    std::unique_ptr<KernelThread> kernelThread;
-    bool prepared = false;
+    NaturalPhaseEngine() : PhaseFirEngine (Phase::Minimum) {}
 };

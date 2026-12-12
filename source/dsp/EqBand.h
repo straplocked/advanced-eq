@@ -66,6 +66,12 @@ public:
 
     bool isActive() const { return active; }
 
+    /** True for bands whose gain changes over time (dynamic EQ or spectral
+        dynamics). The linear/natural phase kernels only hold static bands;
+        these run as IIR bands after the FIR stage. */
+    bool isDynamicBand() const { return active && (dynamicEnabled || spectralEnabled); }
+    bool isSpectralEnabled() const { return spectralEnabled; }
+
     /** Latency this band adds to the stereo pass (spectral dynamics only). */
     int getLatencyInSamples() const
     {

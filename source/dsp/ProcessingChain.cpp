@@ -36,6 +36,7 @@ void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
     oversampler4x->initProcessing ((size_t) maxBlock);
 
     currentOversamplingIndex = 0;
+    requestedOversamplingIndex = 0;
 
     // Phase engines
     linearPhaseEngine.prepare (sr, maxBlock, numCh);
@@ -50,10 +51,10 @@ void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
         responseDirty = true;
     }
 
-    auto magCallback = [this] (const double* frequencies, double* magnitudes, int numPoints)
+    auto magCallback = [this] (int group, const double* frequencies, double* magnitudes, int numPoints)
     {
         const juce::SpinLock::ScopedLockType lock (responseLock);
-        computeTargetCompositeMagnitude (frequencies, magnitudes, numPoints);
+        computeTargetGroupMagnitude (group, frequencies, magnitudes, numPoints);
     };
 
     linearPhaseEngine.setMagnitudeCallback (magCallback);
@@ -71,7 +72,16 @@ void ProcessingChain::reset()
 
 void ProcessingChain::setOversamplingFactor (int factorIndex)
 {
-    factorIndex = juce::jlimit (0, 2, factorIndex);
+    requestedOversamplingIndex = juce::jlimit (0, 2, factorIndex);
+    applyOversamplingRate();
+}
+
+void ProcessingChain::applyOversamplingRate()
+{
+    // Oversampling applies to the zero latency (IIR) path only. In the
+    // linear/natural phase modes the dynamic bands that run after the FIR
+    // stage process at the host rate.
+    const int factorIndex = effectiveOversamplingIndex();
 
     if (factorIndex == currentOversamplingIndex)
         return;
@@ -123,6 +133,16 @@ float ProcessingChain::computeAutoGainFromTargets() const
 
 void ProcessingChain::commitParameterChanges()
 {
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+    {
+        const bool spectral = bands[(size_t) i].isSpectralEnabled();
+        if (spectral != lastSpectral[(size_t) i])
+        {
+            lastSpectral[(size_t) i] = spectral;
+            responseDirty = true;
+        }
+    }
+
     if (! responseDirty)
         return;
 
@@ -134,8 +154,18 @@ void ProcessingChain::commitParameterChanges()
     {
         const auto& p = lastParams[(size_t) i];
         if (p.active)
-            responseFilters[(size_t) i].setParameters (p.type, p.frequency, p.q, p.gain, p.slopeDBPerOct);
+        {
+            // Same proportional-Q as the live bands in the character modes
+            float q = p.q;
+            if (targetCharacterMode >= 1 && p.type == FilterType::Bell)
+                q *= (1.0f + ((targetCharacterMode == 3) ? 0.7f : 0.4f) * std::abs (p.gain) / 30.0f);
+            responseFilters[(size_t) i].setParameters (p.type, p.frequency, q, p.gain, p.slopeDBPerOct);
+        }
     }
+
+    // Snapshot for the kernel thread (lastParams is written without a lock)
+    committedParams = lastParams;
+    committedSpectral = lastSpectral;
 
     cachedAutoGainDb = computeAutoGainFromTargets();
     responseDirty = false;
@@ -153,6 +183,7 @@ void ProcessingChain::setProcessingMode (int mode)
         return;
 
     currentProcessingMode = mode;
+    applyOversamplingRate();
 
     if (mode == 1)
         naturalPhaseEngine.requestKernelUpdate();
@@ -162,10 +193,15 @@ void ProcessingChain::setProcessingMode (int mode)
 
 int ProcessingChain::getLatencyInSamples() const
 {
-    if (currentProcessingMode == 1)
-        return naturalPhaseEngine.getLatencyInSamples();
-    if (currentProcessingMode == 2)
-        return linearPhaseEngine.getLatencyInSamples();
+    if (currentProcessingMode == 1 || currentProcessingMode == 2)
+    {
+        // FIR latency plus any spectral bands running after the FIR stage
+        int spectral = 0;
+        for (const auto& band : bands)
+            spectral += band.getLatencyInSamples();
+        return spectral + (currentProcessingMode == 1 ? naturalPhaseEngine.getLatencyInSamples()
+                                                      : linearPhaseEngine.getLatencyInSamples());
+    }
 
     // IIR mode: oversampling latency plus any spectral-dynamics bands
     // (each STFT band in the stereo pass delays the signal; they run at the
@@ -182,15 +218,21 @@ int ProcessingChain::getLatencyInSamples() const
     return spectral;
 }
 
-void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
+void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynamicOnly)
 {
     int numSamples = buffer.getNumSamples();
     bool isStereo = buffer.getNumChannels() >= 2;
 
+    auto runs = [dynamicOnly] (const EqBand& band, StereoPlacement placement)
+    {
+        return band.isActive() && band.getStereoPlacement() == placement
+               && (! dynamicOnly || band.isDynamicBand());
+    };
+
     // --- Pass 1: Stereo bands (process both L and R) ---
     for (auto& band : bands)
     {
-        if (band.isActive() && band.getStereoPlacement() == StereoPlacement::Stereo)
+        if (runs (band, StereoPlacement::Stereo))
             band.process (buffer, numSamples);
     }
 
@@ -202,14 +244,14 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
         // --- Pass 2: Left-only bands ---
         for (auto& band : bands)
         {
-            if (band.isActive() && band.getStereoPlacement() == StereoPlacement::Left)
+            if (runs (band, StereoPlacement::Left))
                 band.processSingleChannel (dataL, numSamples);
         }
 
         // --- Pass 3: Right-only bands ---
         for (auto& band : bands)
         {
-            if (band.isActive() && band.getStereoPlacement() == StereoPlacement::Right)
+            if (runs (band, StereoPlacement::Right))
                 band.processSingleChannel (dataR, numSamples);
         }
 
@@ -217,9 +259,8 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
         bool hasMid = false, hasSide = false;
         for (const auto& band : bands)
         {
-            if (! band.isActive()) continue;
-            if (band.getStereoPlacement() == StereoPlacement::Mid)  hasMid = true;
-            if (band.getStereoPlacement() == StereoPlacement::Side) hasSide = true;
+            if (runs (band, StereoPlacement::Mid))  hasMid = true;
+            if (runs (band, StereoPlacement::Side)) hasSide = true;
         }
 
         if (hasMid || hasSide)
@@ -228,13 +269,13 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
 
             for (auto& band : bands)
             {
-                if (band.isActive() && band.getStereoPlacement() == StereoPlacement::Mid)
+                if (runs (band, StereoPlacement::Mid))
                     band.processSingleChannel (dataL, numSamples);
             }
 
             for (auto& band : bands)
             {
-                if (band.isActive() && band.getStereoPlacement() == StereoPlacement::Side)
+                if (runs (band, StereoPlacement::Side))
                     band.processSingleChannel (dataR, numSamples);
             }
 
@@ -346,53 +387,44 @@ void ProcessingChain::applyCharacter (juce::AudioBuffer<float>& buffer)
     }
 }
 
+void ProcessingChain::applyOutputGain (juce::AudioBuffer<float>& buffer)
+{
+    const int numSamples = buffer.getNumSamples();
+
+    if (outputGain.isSmoothing())
+    {
+        // One gain ramp shared by all channels (each channel used to pull
+        // its own values from the smoother, so only channel 0 ramped right).
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float g = outputGain.getNextValue();
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                buffer.getWritePointer (ch)[i] *= g;
+        }
+    }
+    else
+    {
+        const float gainValue = outputGain.getCurrentValue();
+        if (std::abs (gainValue - 1.0f) > 1e-6f)
+            buffer.applyGain (gainValue);
+    }
+}
+
 void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
 {
-    // Linear/Natural phase modes use FIR convolution instead of IIR bands
-    if (currentProcessingMode == 2) // Linear Phase
+    // Linear/Natural phase: the static bands are one FIR stage (per
+    // placement path, see PhaseFirEngine); dynamic/spectral bands, solo and
+    // character then run on its output, so all band features work in every
+    // mode. (These used to be silently dropped in the FIR modes.)
+    if (currentProcessingMode == 2 || currentProcessingMode == 1)
     {
-        linearPhaseEngine.process (buffer);
-
-        // Apply output gain after convolution
-        int numSamples = buffer.getNumSamples();
-        if (outputGain.isSmoothing())
-        {
-            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-            {
-                float* data = buffer.getWritePointer (ch);
-                for (int i = 0; i < numSamples; ++i)
-                    data[i] *= outputGain.getNextValue();
-            }
-        }
+        if (currentProcessingMode == 2)
+            linearPhaseEngine.process (buffer);
         else
-        {
-            float gainValue = outputGain.getCurrentValue();
-            if (std::abs (gainValue - 1.0f) > 1e-6f)
-                buffer.applyGain (gainValue);
-        }
-        return;
-    }
+            naturalPhaseEngine.process (buffer);
 
-    if (currentProcessingMode == 1) // Natural Phase
-    {
-        naturalPhaseEngine.process (buffer);
-
-        int numSamples = buffer.getNumSamples();
-        if (outputGain.isSmoothing())
-        {
-            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-            {
-                float* data = buffer.getWritePointer (ch);
-                for (int i = 0; i < numSamples; ++i)
-                    data[i] *= outputGain.getNextValue();
-            }
-        }
-        else
-        {
-            float gainValue = outputGain.getCurrentValue();
-            if (std::abs (gainValue - 1.0f) > 1e-6f)
-                buffer.applyGain (gainValue);
-        }
+        processBands (buffer, true);
+        applyOutputGain (buffer);
         return;
     }
 
@@ -425,24 +457,8 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
         processBands (buffer);
     }
 
-    // Apply output gain (always at original sample rate, after downsampling)
-    int numSamples = buffer.getNumSamples();
-
-    if (outputGain.isSmoothing())
-    {
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        {
-            float* data = buffer.getWritePointer (ch);
-            for (int i = 0; i < numSamples; ++i)
-                data[i] *= outputGain.getNextValue();
-        }
-    }
-    else
-    {
-        float gainValue = outputGain.getCurrentValue();
-        if (std::abs (gainValue - 1.0f) > 1e-6f)
-            buffer.applyGain (gainValue);
-    }
+    // Output gain (always at original sample rate, after downsampling)
+    applyOutputGain (buffer);
 }
 
 void ProcessingChain::updateBand (int bandIndex, const BandParameters& params)
@@ -468,6 +484,12 @@ void ProcessingChain::updateBand (int bandIndex, const BandParameters& params)
             last = params;
             responseDirty = true;
         }
+        else if (last.dynamicEnabled != params.dynamicEnabled)
+        {
+            // Dynamic bands move out of (or back into) the FIR kernels
+            last.dynamicEnabled = params.dynamicEnabled;
+            responseDirty = true;
+        }
     }
 }
 
@@ -491,6 +513,8 @@ void ProcessingChain::setCharacterMode (int mode)
 
     characterMode = mode;
     analogMode = (mode >= 1); // Smooth, Vintage, Aggressive enable analog-style processing
+    targetCharacterMode = mode;
+    responseDirty = true;   // proportional Q changes the FIR kernels
     dcX.fill (0.0f);
     dcY.fill (0.0f);
 
@@ -548,7 +572,7 @@ void ProcessingChain::computeTargetCompositeMagnitude (const double* frequencies
 
     for (int b = 0; b < Constants::kMaxBands; ++b)
     {
-        if (! lastParams[(size_t) b].active)
+        if (! committedParams[(size_t) b].active)
             continue;
 
         const auto& f = responseFilters[(size_t) b];
@@ -562,6 +586,24 @@ void ProcessingChain::computeBandMagnitude (int bandIndex, const double* frequen
 {
     if (bandIndex >= 0 && bandIndex < Constants::kMaxBands)
         bands[(size_t) bandIndex].computeMagnitudeResponse (frequencies, magnitudes, numPoints);
+}
+
+void ProcessingChain::computeTargetGroupMagnitude (int group, const double* frequencies,
+                                                    double* magnitudes, int numPoints) const
+{
+    for (int i = 0; i < numPoints; ++i)
+        magnitudes[i] = 0.0;
+
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        const auto& p = committedParams[(size_t) b];
+        if (! p.active || (int) p.stereoPlacement != group || p.dynamicEnabled || committedSpectral[(size_t) b])
+            continue;
+
+        const auto& f = responseFilters[(size_t) b];
+        for (int i = 0; i < numPoints; ++i)
+            magnitudes[i] += f.getMagnitudeAtFrequency (frequencies[i]);
+    }
 }
 
 EqBand* ProcessingChain::getBand (int index)

@@ -333,7 +333,40 @@ This guarantees that the UI thread always sees a complete, consistent frame of F
 The plugin reports its latency dynamically via `setLatencySamples()` based on the active processing mode:
 
 - **Zero Latency (IIR) mode:** 0 samples (plus oversampling filter latency if 2x/4x enabled)
-- **Natural Phase mode:** 0 samples (minimum-phase FIR built from the composite magnitude)
+- **Natural Phase mode:** 0 samples (minimum-phase FIR, see below)
 - **Linear Phase mode:** `kernelSize / 2` = 2048 samples (~46ms at 44.1 kHz, configurable up to 8192)
+- Spectral-dynamics bands on Stereo placement add their STFT latency in every mode.
+
+## Linear / Natural Phase routing (PhaseFirEngine)
+
+The zero latency path applies bands in four passes (Stereo on all channels,
+then Left, Right, then Mid/Side inside an M/S encode/decode of channels 0/1).
+All static bands are linear and time invariant, so the FIR modes build the
+equivalent filter matrix instead of one composite curve:
+
+```
+Lout = St*L*(M+S)/2 * Lin  +  St*R*(M-S)/2 * Rin
+Rout = St*L*(M-S)/2 * Lin  +  St*R*(M+S)/2 * Rin
+Cout = St * Cin            (mono, and surround channels 2..15)
+```
+
+`St, L, R, M, S` are the responses of the static bands in each placement
+group. Linear Phase uses zero-phase kernels (one latency on every channel,
+including surround channels). Natural Phase builds a minimum-phase spectrum
+per group before combining, so it reproduces the zero latency path's
+magnitude *and* phase. The cross convolver only runs once a Mid/Side band
+makes `M != S`.
+
+Dynamic EQ and spectral bands are not in the kernels: they run as IIR bands
+(same four-pass routing) on the FIR output, followed by band solo and the
+character stage, so every band feature works in every mode. Limitation: in
+Linear Phase the dynamic bands themselves are minimum phase (their magnitude
+is exact; their phase is not linear). Oversampling applies to the zero
+latency mode only.
+
+Tests: `tests/PhaseModeTests.cpp` compares each mode's magnitude to Zero
+Latency per placement (L/R basis for Stereo/Left/Right, M/S basis for Mid/Side;
+worst error < 0.01 dB), surround channel alignment, dynamic EQ, character,
+solo and mono.
 
 The FFT analysis runs as a side-chain and does not affect the audio path.

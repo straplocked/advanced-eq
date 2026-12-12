@@ -210,8 +210,18 @@ public:
      */
     int getLatencyInSamples() const;
 
+    /** Linear/natural phase engines (exposed for tests). */
+    LinearPhaseEngine& getLinearPhaseEngine() { return linearPhaseEngine; }
+    NaturalPhaseEngine& getNaturalPhaseEngine() { return naturalPhaseEngine; }
+
 private:
-    void processBands (juce::AudioBuffer<float>& buffer);
+    /** Runs the four-pass band routing, solo and character. With
+        `dynamicOnly`, only dynamic/spectral bands run (the static bands are
+        already in the linear/natural phase FIR). */
+    void processBands (juce::AudioBuffer<float>& buffer, bool dynamicOnly = false);
+    void applyOutputGain (juce::AudioBuffer<float>& buffer);
+    void applyOversamplingRate();
+    int effectiveOversamplingIndex() const { return currentProcessingMode == 0 ? requestedOversamplingIndex : 0; }
     void applyCharacter (juce::AudioBuffer<float>& buffer);
     float computeAutoGainFromTargets() const;
 
@@ -220,10 +230,19 @@ private:
     void computeTargetCompositeMagnitude (const double* frequencies, double* magnitudes,
                                           int numPoints) const;
 
+    /** Static (non-dynamic) target response of the bands in one placement
+        group, for the FIR kernels. Caller must hold responseLock. */
+    void computeTargetGroupMagnitude (int group, const double* frequencies, double* magnitudes,
+                                      int numPoints) const;
+
     // Target-response model (static band settings), used for auto gain and
     // the linear/natural phase kernels.
     std::array<CascadedFilter, Constants::kMaxBands> responseFilters;
     std::array<BandParameters, Constants::kMaxBands> lastParams {};
+    std::array<bool, Constants::kMaxBands> lastSpectral {};
+    std::array<BandParameters, Constants::kMaxBands> committedParams {};   // guarded by responseLock
+    std::array<bool, Constants::kMaxBands> committedSpectral {};          // guarded by responseLock
+    int targetCharacterMode = 0;
     juce::SpinLock responseLock;
     bool responseDirty = true;
     float cachedAutoGainDb = 0.0f;
@@ -254,7 +273,8 @@ private:
     // Oversampling
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler2x;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler4x;
-    int currentOversamplingIndex = 0; // 0=1x, 1=2x, 2=4x
+    int currentOversamplingIndex = 0;   // rate the bands run at: 0=1x, 1=2x, 2=4x
+    int requestedOversamplingIndex = 0; // user setting (only used in zero latency mode)
 
     // Phase modes
     int currentProcessingMode = 0; // 0=IIR, 1=Natural, 2=Linear
