@@ -197,6 +197,9 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         instanceRegistry.publishBands (bandInfos.data(), Constants::kMaxBands);
     }
 
+    // Band solo (audition), set from the UI
+    processingChain.setSoloBand (soloBand.load());
+
     // Update processing mode (IIR / Natural Phase / Linear Phase)
     processingChain.setProcessingMode ((int) rawProcessMode->load());
 

@@ -56,6 +56,7 @@ private:
 
     // Dynamic EQ controls
     juce::TextButton dynEnableButton { "Dyn" };
+    juce::TextButton soloButton { "S" };
     juce::Slider dynThreshSlider;
     juce::Slider dynRangeSlider;
     juce::Slider dynAttackSlider;

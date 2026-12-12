@@ -59,6 +59,10 @@ public:
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
     InstanceRegistry& getInstanceRegistry() { return instanceRegistry; }
 
+    // Band solo / audition (-1 = off). Transient: not saved with the session.
+    void setSoloBand (int bandIndex) { soloBand.store (bandIndex); }
+    int getSoloBand() const { return soloBand.load(); }
+
     // A/B comparison
     void toggleAB();
     void copyAtoB();
@@ -77,6 +81,7 @@ private:
     // MIDI program change received on the audio thread, applied on the
     // message thread (-1 = none pending)
     std::atomic<int> pendingProgramChange { -1 };
+    std::atomic<int> soloBand { -1 };
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;

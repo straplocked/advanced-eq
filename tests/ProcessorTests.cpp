@@ -490,3 +490,25 @@ public:
 };
 
 static ABStateTests abStateTests;
+
+class SoloTests : public juce::UnitTest
+{
+public:
+    SoloTests() : juce::UnitTest ("Band solo", "AdvancedEQ") {}
+
+    void runTest() override
+    {
+        constexpr double sr = 48000.0;
+        beginTest ("Solo passes the band region at unity and removes the rest");
+        AdvancedEQProcessor p;
+        p.prepareToPlay (sr, 512);
+        setBand (p, 0, FilterType::Bell, 1000.0f, 0.0f, 2.0f);
+        p.setSoloBand (0);
+        expectWithinAbsoluteError (runSine (p, 1000.0, sr, 512, 0.5), 0.0, 0.3);
+        expect (runSine (p, 100.0, sr, 512, 0.5) < -20.0);
+        p.setSoloBand (-1);
+        expectWithinAbsoluteError (runSine (p, 100.0, sr, 512, 0.5), 0.0, 0.1);
+    }
+};
+
+static SoloTests soloTests;

@@ -67,6 +67,16 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     addChildComponent (gainLabel);
     addChildComponent (qLabel);
 
+    // Band solo: audition the selected band's region (like Pro-Q's solo)
+    soloButton.setClickingTogglesState (true);
+    soloButton.setTooltip ("Solo: listen to the selected band's frequency region");
+    soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffffd166).withAlpha (0.35f));
+    soloButton.onClick = [this]
+    {
+        processor.setSoloBand (soloButton.getToggleState() ? selectedBand : -1);
+    };
+    addChildComponent (soloButton);
+
     // Dynamic EQ controls
     dynEnableButton.setClickingTogglesState (true);
     dynEnableButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff9e6b).withAlpha (0.3f));
@@ -242,6 +252,8 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
 
 BottomControlStrip::~BottomControlStrip()
 {
+    processor.setSoloBand (-1); // never leave a solo active without its UI
+
     // Global tool attachments
     phaseInvertAttachment.reset();
     characterAttachment.reset();
@@ -270,6 +282,14 @@ void BottomControlStrip::setSelectedBand (int bandIndex)
         return;
 
     selectedBand = bandIndex;
+
+    // Solo follows the selection; deselecting ends it
+    if (soloButton.getToggleState())
+    {
+        if (selectedBand < 0)
+            soloButton.setToggleState (false, juce::dontSendNotification);
+        processor.setSoloBand (selectedBand);
+    }
 
     if (selectedBand < 0)
     {
@@ -311,6 +331,8 @@ void BottomControlStrip::setControlsVisible (bool visible)
     freqLabel.setVisible (visible);
     gainLabel.setVisible (visible);
     qLabel.setVisible (visible);
+
+    soloButton.setVisible (visible);
 
     // Dynamic EQ controls
     dynEnableButton.setVisible (visible);
@@ -596,7 +618,8 @@ void BottomControlStrip::resized()
                    + 90 + 8          // type selector + gap
                    + knobAreaWidth + 4 + knobAreaWidth + 4 + knobAreaWidth + 8  // freq/gain/Q + gaps
                    + 80 + 8          // slope + gap
-                   + 70 + 12         // stereo + gap
+                   + 70 + 4          // stereo + gap
+                   + 24 + 4          // solo + gap
                    + 32 + 4          // dyn enable + gap
                    + dynAreaWidth + 2 + dynAreaWidth + 2 + dynAreaWidth + 2 + dynAreaWidth; // dyn knobs
 
@@ -655,7 +678,13 @@ void BottomControlStrip::resized()
     stereoTitleLabel.setBounds (stereoArea.removeFromTop (14));
     stereoSelector.setBounds (stereoArea.withHeight (24).withCentre (stereoArea.getCentre()));
 
-    bc.removeFromLeft (12);
+    bc.removeFromLeft (4);
+
+    // Solo button
+    auto soloArea = bc.removeFromLeft (24);
+    soloButton.setBounds (soloArea.withHeight (22).withCentre (soloArea.getCentre()));
+
+    bc.removeFromLeft (4);
 
     // Dyn enable button
     auto dynBtnArea = bc.removeFromLeft (32);
