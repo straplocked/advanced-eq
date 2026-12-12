@@ -8,6 +8,7 @@ add_executable(AdvancedEQTests
     TestMain.cpp
     TestHelpers.h
     FilterResponseTests.cpp
+    ProcessorTests.cpp
 )
 
 target_compile_features(AdvancedEQTests PRIVATE cxx_std_20)

@@ -102,6 +102,8 @@ private:
     std::atomic<float>* rawOutputWidth = nullptr;
     std::atomic<float>* rawLPQuality   = nullptr;
 
+    int preparedBlockSize = 512;
+
     // Output level metering
     std::atomic<float> peakLevelL { -100.0f };
     std::atomic<float> peakLevelR { -100.0f };

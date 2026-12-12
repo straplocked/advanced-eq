@@ -39,6 +39,9 @@ public:
         samplesUntilNextHop = hopSize;
     }
 
+    /** Change the sample rate without reallocating (audio-thread safe). */
+    void setSampleRate (double sampleRate) { sr = sampleRate; }
+
     void reset()
     {
         std::fill (inputBuffer.begin(), inputBuffer.end(), 0.0f);

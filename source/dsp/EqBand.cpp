@@ -22,8 +22,35 @@ void EqBand::prepare (double sr, int maxBlockSize)
         e.prepare (sr);
     for (auto& d : dynamicProcs)
         d.prepare (sr);
+    // Allocate for the largest oversampled block (4x) up front so the
+    // oversampling factor can change later without allocating.
     for (auto& sp : spectralProcs)
-        sp.prepare (sr, maxBlockSize);
+        sp.prepare (sr, maxBlockSize * 4);
+}
+
+void EqBand::setProcessingRate (double sr)
+{
+    sampleRate = sr;
+
+    for (auto& f : filters)
+        f.prepare (sr);
+
+    smoothedFreq.reset (sr, 0.02);
+    smoothedGain.reset (sr, 0.02);
+    smoothedQ.reset (sr, 0.02);
+
+    for (auto& e : envFollowers)
+        e.prepare (sr);
+    for (auto& d : dynamicProcs)
+        d.prepare (sr);
+    for (auto& sp : spectralProcs)
+        sp.setSampleRate (sr);
+
+    // Re-apply the current parameters at the new rate
+    if (active)
+        for (auto& f : filters)
+            f.setParameters (filterType, smoothedFreq.getCurrentValue(), smoothedQ.getCurrentValue(),
+                             smoothedGain.getCurrentValue(), currentParams.slopeDBPerOct);
 }
 
 void EqBand::reset()

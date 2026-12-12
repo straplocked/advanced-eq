@@ -40,6 +40,10 @@ public:
     EqBand() = default;
 
     void prepare (double sampleRate, int maxBlockSize);
+
+    /** Switch the processing rate (e.g. when oversampling changes) without
+        allocating, so it is safe to call from the audio thread. */
+    void setProcessingRate (double sampleRate);
     void reset();
     void updateParameters (const BandParameters& params);
     void setAnalogMode (bool enabled);

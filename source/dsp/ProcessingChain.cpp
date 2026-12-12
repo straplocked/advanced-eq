@@ -68,13 +68,18 @@ void ProcessingChain::setOversamplingFactor (int factorIndex)
 
     currentOversamplingIndex = factorIndex;
 
-    // Re-prepare bands at the oversampled rate
-    int multiplier = 1 << factorIndex;
-    double effectiveRate = sampleRate * multiplier;
-    int effectiveBlockSize = maxBlockSize * multiplier;
+    // Switch bands to the oversampled rate. setProcessingRate() does not
+    // allocate (this runs on the audio thread when the parameter changes).
+    const double effectiveRate = sampleRate * (double) (1 << factorIndex);
 
     for (auto& band : bands)
-        band.prepare (effectiveRate, effectiveBlockSize);
+        band.setProcessingRate (effectiveRate);
+
+    soloFilterL.prepare (effectiveRate);
+    soloFilterR.prepare (effectiveRate);
+
+    if (oversampler2x) oversampler2x->reset();
+    if (oversampler4x) oversampler4x->reset();
 }
 
 float ProcessingChain::computeAutoGainCompensation() const
@@ -314,9 +319,11 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
         int osChannels = (int) oversampledBlock.getNumChannels();
         int osSamples = (int) oversampledBlock.getNumSamples();
 
-        // Wrap the oversampled block data in an AudioBuffer (zero-copy)
-        float* channelPtrs[2] = { nullptr, nullptr };
-        for (int ch = 0; ch < juce::jmin (osChannels, 2); ++ch)
+        // Wrap the oversampled block data in an AudioBuffer (zero-copy).
+        // Must cover every channel: surround layouts have up to 16.
+        osChannels = juce::jmin (osChannels, EqBand::kMaxChannels);
+        float* channelPtrs[EqBand::kMaxChannels] = {};
+        for (int ch = 0; ch < osChannels; ++ch)
             channelPtrs[ch] = oversampledBlock.getChannelPointer ((size_t) ch);
 
         juce::AudioBuffer<float> osBuffer (channelPtrs, osChannels, osSamples);
@@ -408,8 +415,9 @@ void ProcessingChain::setSoloBand (int bandIndex)
         // Configure solo monitor bandpass filter at the soloed band's frequency/Q
         auto& band = bands[(size_t) soloBandIndex];
         auto params = band.getCurrentParams();
-        soloFilterL.prepare (sampleRate);
-        soloFilterR.prepare (sampleRate);
+        const double rate = sampleRate * (double) (1 << currentOversamplingIndex);
+        soloFilterL.prepare (rate);
+        soloFilterR.prepare (rate);
         soloFilterL.setParameters (FilterType::BandPass, params.frequency, params.q, 0.0, 12);
         soloFilterR.setParameters (FilterType::BandPass, params.frequency, params.q, 0.0, 12);
     }

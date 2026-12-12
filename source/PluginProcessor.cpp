@@ -52,7 +52,16 @@ const juce::String AdvancedEQProcessor::getName() const
 
 void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    processingChain.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
+    preparedBlockSize = juce::jmax (1, samplesPerBlock);
+    processingChain.prepare (sampleRate, preparedBlockSize, getMainBusNumOutputChannels());
+
+    // Apply the latency-relevant parameters now so the host gets the right
+    // latency before playback starts (not only after the first block).
+    processingChain.setProcessingMode ((int) rawProcessMode->load());
+    processingChain.setLinearPhaseQuality ((int) rawLPQuality->load());
+    processingChain.setOversamplingFactor ((int) rawOversample->load());
+    setLatencySamples (processingChain.getLatencyInSamples());
+
     fftProcessorPre.prepare (sampleRate, samplesPerBlock);
     fftProcessorPost.prepare (sampleRate, samplesPerBlock);
 
@@ -200,8 +209,19 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (analyzerOn)
         fftProcessorPre.pushSamples (mainBuffer, mainBuffer.getNumSamples());
 
-    // Process audio through EQ
-    processingChain.process (mainBuffer);
+    // Process audio through EQ. Hosts may (incorrectly) send more samples
+    // than announced in prepareToPlay; the oversamplers and convolvers are
+    // sized for the prepared block, so process in prepared-size chunks.
+    {
+        const int total = mainBuffer.getNumSamples();
+        for (int start = 0; start < total; start += preparedBlockSize)
+        {
+            const int len = juce::jmin (preparedBlockSize, total - start);
+            juce::AudioBuffer<float> chunk (mainBuffer.getArrayOfWritePointers(),
+                                            mainBuffer.getNumChannels(), start, len);
+            processingChain.process (chunk);
+        }
+    }
 
     // Output stereo width (M/S encoding)
     float width = rawOutputWidth->load();
