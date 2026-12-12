@@ -273,6 +273,12 @@ public:
         label.setMinimumHorizontalScale (0.85f);
     }
 
+    // Opened menus (combo lists, context menus) use the UI font too.
+    juce::Font getPopupMenuFont() override
+    {
+        return Fonts::getBody (12.0f);
+    }
+
     // Value text boxes under knobs and sliders use the fixed-width value font.
     juce::Font getLabelFont (juce::Label& label) override
     {
