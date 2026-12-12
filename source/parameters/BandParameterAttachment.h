@@ -64,6 +64,7 @@ public:
         rawDynRange   = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynRange));
         rawDynAttack  = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynAttack));
         rawDynRelease = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynRelease));
+        rawDynSidechain = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynSidechain));
 
         // Spectral dynamics
         rawSpectralOn     = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kSpectralOn));
@@ -97,6 +98,7 @@ public:
         params.dynamicRange     = rawDynRange->load();
         params.dynamicAttack    = rawDynAttack->load();
         params.dynamicRelease   = rawDynRelease->load();
+        params.externalSidechain = rawDynSidechain != nullptr && rawDynSidechain->load() > 0.5f;
         return params;
     }
 
@@ -113,6 +115,7 @@ private:
     std::atomic<float>* rawDynRange   = nullptr;
     std::atomic<float>* rawDynAttack  = nullptr;
     std::atomic<float>* rawDynRelease = nullptr;
+    std::atomic<float>* rawDynSidechain = nullptr;
 
     // Spectral dynamics
     std::atomic<float>* rawSpectralOn     = nullptr;

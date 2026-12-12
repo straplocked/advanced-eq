@@ -33,6 +33,7 @@ struct BandParameters
     float dynamicRange = 0.0f;
     float dynamicAttack = 10.0f;
     float dynamicRelease = 100.0f;
+    bool externalSidechain = false;   // key the dynamics from the sidechain bus
 };
 
 class EqBand
@@ -52,7 +53,22 @@ public:
     void setSpectralDynamics (bool enabled, float threshold, float range, float ratio);
 
     void process (juce::AudioBuffer<float>& buffer, int numSamples);
-    void processSingleChannel (float* channelData, int numSamples);
+
+    /** @param sidechain  detector input for this channel/domain (L, R, M or S
+                          of the sidechain bus), or nullptr for none. Used only
+                          when the band's sidechain source is External. */
+    void processSingleChannel (float* channelData, int numSamples, const float* sidechain = nullptr);
+
+    /** Sidechain channels for the next process() call (nullptr/0 = none).
+        Channel c of the main bus is keyed by sidechain channel c; channels
+        beyond the sidechain's count use the sidechain's mid (L+R)/2,
+        provided by the caller as the last entry of `channels`. */
+    void setSidechain (const float* const* channels, int numChannels)
+    {
+        sidechainChannels = channels;
+        numSidechainChannels = numChannels;
+    }
+    bool usesExternalSidechain() const { return dynamicEnabled && currentParams.externalSidechain; }
 
     /** Process a specific channel by index (for surround routing). */
     void processChannel (float* channelData, int numSamples, int channelIndex);
@@ -128,6 +144,9 @@ private:
     double detectorQ = 1.0;
     bool detectorBroadband = false;
     void configureDetector (const BandParameters& p);
+
+    const float* const* sidechainChannels = nullptr;
+    int numSidechainChannels = 0;
     float detectorInput (int ch, float x)
     {
         return detectorBroadband ? x : detectors[(size_t) ch].processSample (x);

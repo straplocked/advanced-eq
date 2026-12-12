@@ -98,6 +98,12 @@ public:
      */
     void process (juce::AudioBuffer<float>& buffer);
 
+    /** Sidechain bus for the next process() call (same length as its
+        buffer), or nullptr when the host has no sidechain connected. Bands
+        whose sidechain source is External key their dynamics from it;
+        without a sidechain bus they fall back to their own signal. */
+    void setSidechain (const juce::AudioBuffer<float>* sidechainBuffer) { sidechain = sidechainBuffer; }
+
     // Parameter updates
 
     /**
@@ -219,6 +225,10 @@ private:
         `dynamicOnly`, only dynamic/spectral bands run (the static bands are
         already in the linear/natural phase FIR). */
     void processBands (juce::AudioBuffer<float>& buffer, bool dynamicOnly = false);
+
+    /** Builds the per-block sidechain views (resampled / delayed to match the
+        signal the bands see). Returns the number of samples available. */
+    void prepareSidechain (int numSamplesAtBandRate);
     void applyOutputGain (juce::AudioBuffer<float>& buffer);
     void applyOversamplingRate();
     int effectiveOversamplingIndex() const { return currentProcessingMode == 0 ? requestedOversamplingIndex : 0; }
@@ -264,6 +274,15 @@ private:
     // Character saturation DC blocker state (one per channel)
     std::array<float, EqBand::kMaxChannels> dcX {};
     std::array<float, EqBand::kMaxChannels> dcY {};
+
+    // External sidechain
+    const juce::AudioBuffer<float>* sidechain = nullptr;
+    juce::AudioBuffer<float> scWork;     // 4 ch: L, R, mid, side at the band rate
+    juce::AudioBuffer<float> scDelay;    // 2 ch circular delay (FIR modes)
+    int scDelayPos = 0;
+    bool scValid = false;
+    int scNumChannels = 0;
+    std::unique_ptr<juce::dsp::Oversampling<float>> scOversampler2x, scOversampler4x;
 
     // Band solo
     int soloBandIndex = -1;

@@ -38,6 +38,22 @@ void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
     currentOversamplingIndex = 0;
     requestedOversamplingIndex = 0;
 
+    // External sidechain: views at the band rate, plus a delay line for the
+    // FIR modes (the dynamic bands see the FIR output, delayed by up to
+    // 16384 / 2 samples) and oversamplers matching the main path's.
+    scWork.setSize (4, maxBlock * 4);
+    scWork.clear();
+    scDelay.setSize (2, 16384 / 2 + maxBlock + 1);
+    scDelay.clear();
+    scDelayPos = 0;
+    scValid = false;
+    scOversampler2x = std::make_unique<juce::dsp::Oversampling<float>> (
+        2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+    scOversampler2x->initProcessing ((size_t) maxBlock);
+    scOversampler4x = std::make_unique<juce::dsp::Oversampling<float>> (
+        2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+    scOversampler4x->initProcessing ((size_t) maxBlock);
+
     // Phase engines
     linearPhaseEngine.prepare (sr, maxBlock, numCh);
     naturalPhaseEngine.prepare (sr, maxBlock, numCh);
@@ -68,6 +84,73 @@ void ProcessingChain::reset()
 
     if (oversampler2x) oversampler2x->reset();
     if (oversampler4x) oversampler4x->reset();
+    if (scOversampler2x) scOversampler2x->reset();
+    if (scOversampler4x) scOversampler4x->reset();
+    scDelay.clear();
+}
+
+void ProcessingChain::prepareSidechain (int numSamplesAtBandRate)
+{
+    scValid = false;
+    if (sidechain == nullptr || sidechain->getNumChannels() == 0 || scWork.getNumChannels() < 4)
+        return;
+
+    const int n = sidechain->getNumSamples();
+    const int factor = 1 << currentOversamplingIndex;
+    if (n * factor != numSamplesAtBandRate || numSamplesAtBandRate > scWork.getNumSamples()
+        || n > maxBlockSize)
+        return;
+
+    const int scCh = juce::jmin (2, sidechain->getNumChannels());
+    scWork.copyFrom (0, 0, *sidechain, 0, 0, n);
+    scWork.copyFrom (1, 0, *sidechain, scCh - 1, 0, n);
+
+    if (currentProcessingMode != 0)
+    {
+        // FIR modes: delay the key by the FIR latency so it lines up with
+        // the (delayed) signal the dynamic bands process.
+        const int delay = (currentProcessingMode == 2) ? linearPhaseEngine.getLatencyInSamples() : 0;
+        const int len = scDelay.getNumSamples();
+        if (delay > 0 && delay <= len - n)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                float* ring = scDelay.getWritePointer (ch);
+                float* io = scWork.getWritePointer (ch);
+                int pos = scDelayPos;
+                for (int i = 0; i < n; ++i)
+                {
+                    ring[pos] = io[i];
+                    int rd = pos - delay;
+                    if (rd < 0) rd += len;
+                    io[i] = ring[rd];
+                    if (++pos == len) pos = 0;
+                }
+            }
+            scDelayPos = (scDelayPos + n) % len;
+        }
+    }
+    else if (currentOversamplingIndex > 0)
+    {
+        auto* os = (currentOversamplingIndex == 1) ? scOversampler2x.get() : scOversampler4x.get();
+        juce::dsp::AudioBlock<float> in (scWork.getArrayOfWritePointers(), 2, (size_t) n);
+        auto up = os->processSamplesUp (in);
+        for (int ch = 0; ch < 2; ++ch)
+            scWork.copyFrom (ch, 0, up.getChannelPointer ((size_t) ch), numSamplesAtBandRate);
+    }
+
+    float* l = scWork.getWritePointer (0);
+    float* r = scWork.getWritePointer (1);
+    float* m = scWork.getWritePointer (2);
+    float* s = scWork.getWritePointer (3);
+    for (int i = 0; i < numSamplesAtBandRate; ++i)
+    {
+        m[i] = 0.5f * (l[i] + r[i]);
+        s[i] = 0.5f * (l[i] - r[i]);
+    }
+
+    scNumChannels = scCh;
+    scValid = true;
 }
 
 void ProcessingChain::setOversamplingFactor (int factorIndex)
@@ -229,11 +312,31 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
                && (! dynamicOnly || band.isDynamicBand());
     };
 
+    // External sidechain keys (L, R, mid, side at the band rate)
+    const bool sc = scValid && numSamples <= scWork.getNumSamples();
+    const float* scL = sc ? scWork.getReadPointer (0) : nullptr;
+    const float* scR = sc ? scWork.getReadPointer (1) : nullptr;
+    const float* scM = sc ? scWork.getReadPointer (2) : nullptr;
+    const float* scS = sc ? scWork.getReadPointer (3) : nullptr;
+    // Main channel c is keyed by sidechain channel c; mono main and
+    // surround channels 2+ by the sidechain mid.
+    const float* stereoKeys[3] = { scL, scR, scM };
+    const float* monoKeys[1] = { scM };
+
     // --- Pass 1: Stereo bands (process both L and R) ---
     for (auto& band : bands)
     {
         if (runs (band, StereoPlacement::Stereo))
+        {
+            if (! sc)
+                band.setSidechain (nullptr, 0);
+            else if (isStereo)
+                band.setSidechain (stereoKeys, 3);
+            else
+                band.setSidechain (monoKeys, 1);
+
             band.process (buffer, numSamples);
+        }
     }
 
     if (isStereo)
@@ -245,14 +348,14 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
         for (auto& band : bands)
         {
             if (runs (band, StereoPlacement::Left))
-                band.processSingleChannel (dataL, numSamples);
+                band.processSingleChannel (dataL, numSamples, scL);
         }
 
         // --- Pass 3: Right-only bands ---
         for (auto& band : bands)
         {
             if (runs (band, StereoPlacement::Right))
-                band.processSingleChannel (dataR, numSamples);
+                band.processSingleChannel (dataR, numSamples, scR);
         }
 
         // --- Pass 4: Mid/Side bands ---
@@ -270,13 +373,13 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
             for (auto& band : bands)
             {
                 if (runs (band, StereoPlacement::Mid))
-                    band.processSingleChannel (dataL, numSamples);
+                    band.processSingleChannel (dataL, numSamples, scM);
             }
 
             for (auto& band : bands)
             {
                 if (runs (band, StereoPlacement::Side))
-                    band.processSingleChannel (dataR, numSamples);
+                    band.processSingleChannel (dataR, numSamples, scS);
             }
 
             MidSideProcessor::decode (dataL, dataR, numSamples);
@@ -423,6 +526,7 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
         else
             naturalPhaseEngine.process (buffer);
 
+        prepareSidechain (buffer.getNumSamples());
         processBands (buffer, true);
         applyOutputGain (buffer);
         return;
@@ -448,12 +552,14 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
 
         juce::AudioBuffer<float> osBuffer (channelPtrs, osChannels, osSamples);
 
+        prepareSidechain (osSamples);
         processBands (osBuffer);
 
         oversampler->processSamplesDown (inputBlock);
     }
     else
     {
+        prepareSidechain (buffer.getNumSamples());
         processBands (buffer);
     }
 

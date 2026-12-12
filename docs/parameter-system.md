@@ -64,6 +64,7 @@ Each of the 24 bands has 12 parameters:
 | `dyn_range` | `AudioParameterFloat` | -30 to +30 | 0 | dB | linear (step 0.1) | Dynamic range |
 | `dyn_attack` | `AudioParameterFloat` | 0.1-500 | 10 | ms | 0.35 (log) | Dynamic attack time |
 | `dyn_release` | `AudioParameterFloat` | 1-5000 | 100 | ms | 0.35 (log) | Dynamic release time |
+| `dyn_sc` | `AudioParameterChoice` | 0-1 | 0 (Main) | Main / External | -- | Dynamic detector source. External keys the band from the sidechain bus (Stereo bands: channel-for-channel, surround channels from the key's mid; Left/Right bands: key L/R; Mid/Side bands: key mid/side). Oversampled and delay-compensated with the main path. With no sidechain bus connected it falls back to Main. No UI control yet (host automation only). |
 
 ### Filter Type Enum (Choice Index)
 

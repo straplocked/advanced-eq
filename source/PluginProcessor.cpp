@@ -226,10 +226,26 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     // Report latency from oversampling
     setLatencySamples (processingChain.getLatencyInSamples());
 
-    // Only the main bus is processed. When the host enables the (unused)
-    // sidechain bus, `buffer` also carries its channels after the main ones,
-    // and the DSP is prepared for the main channel count only.
+    // Only the main bus is processed. When the host enables the sidechain
+    // bus, `buffer` also carries its channels after the main ones; they are
+    // only read, as the key for bands whose sidechain source is External.
     auto mainBuffer = getBusBuffer (buffer, true, 0);
+    juce::AudioBuffer<float> sidechainBuffer;
+    bool hasSidechain = false;
+    if (auto* scBus = getBus (true, 1); scBus != nullptr && scBus->isEnabled()
+                                        && scBus->getNumberOfChannels() > 0)
+    {
+        // Refer to the bus channels in place (copy-assigning a buffer would
+        // allocate on the audio thread).
+        const int scOffset = getChannelIndexInProcessBlockBuffer (true, 1, 0);
+        const int scChannels = scBus->getNumberOfChannels();
+        if (scOffset + scChannels <= buffer.getNumChannels())
+        {
+            sidechainBuffer.setDataToReferTo (buffer.getArrayOfWritePointers() + scOffset,
+                                              scChannels, buffer.getNumSamples());
+            hasSidechain = true;
+        }
+    }
 
     // Capture pre-EQ spectrum
     bool analyzerOn = rawAnalyzerOn->load() >= 0.5f;
@@ -246,7 +262,13 @@ void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             const int len = juce::jmin (preparedBlockSize, total - start);
             juce::AudioBuffer<float> chunk (mainBuffer.getArrayOfWritePointers(),
                                             mainBuffer.getNumChannels(), start, len);
+            juce::AudioBuffer<float> scChunk;
+            if (hasSidechain)
+                scChunk.setDataToReferTo (sidechainBuffer.getArrayOfWritePointers(),
+                                          sidechainBuffer.getNumChannels(), start, len);
+            processingChain.setSidechain (hasSidechain ? &scChunk : nullptr);
             processingChain.process (chunk);
+            processingChain.setSidechain (nullptr);
         }
     }
 

@@ -223,6 +223,14 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
     int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
 
     // Dynamic EQ: per-sample processing when enabled
+    // External sidechain: detector channel per main channel
+    const bool external = currentParams.externalSidechain && sidechainChannels != nullptr
+                          && numSidechainChannels > 0;
+    const float* keyChannels[kMaxChannels] = {};
+    for (int ch = 0; ch < numChannels; ++ch)
+        keyChannels[ch] = external ? sidechainChannels[juce::jmin (ch, numSidechainChannels - 1)]
+                                   : buffer.getReadPointer (ch);
+
     if (dynamicEnabled || isSmoothing)
     {
         for (int i = 0; i < numSamples; ++i)
@@ -244,7 +252,7 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
                 float dynGainSum = 0.0f;
                 for (int ch = 0; ch < numChannels; ++ch)
                 {
-                    float env = envFollowers[ch].processSample (detectorInput (ch, buffer.getReadPointer (ch)[i]));
+                    float env = envFollowers[ch].processSample (detectorInput (ch, keyChannels[ch][i]));
                     dynGainSum += dynamicProcs[ch].computeGainDB (env);
                 }
                 float dynGainAvg = dynGainSum / (float) numChannels;
@@ -277,10 +285,12 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
 
 }
 
-void EqBand::processSingleChannel (float* channelData, int numSamples)
+void EqBand::processSingleChannel (float* channelData, int numSamples, const float* sidechain)
 {
     if (! active)
         return;
+
+    const float* key = (currentParams.externalSidechain && sidechain != nullptr) ? sidechain : channelData;
 
     bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing();
 
@@ -300,7 +310,7 @@ void EqBand::processSingleChannel (float* channelData, int numSamples)
 
             if (dynamicEnabled)
             {
-                float env = envFollowerL.processSample (detectorInput (0, channelData[i]));
+                float env = envFollowerL.processSample (detectorInput (0, key[i]));
                 float dynGain = dynamicProcL.computeGainDB (env);
                 float modulatedGain = gain + dynGain;
 
