@@ -11,6 +11,7 @@ add_executable(AdvancedEQTests
     ProcessorTests.cpp
     PhaseModeTests.cpp
     DecrampTests.cpp
+    GraphGestureTests.cpp
 )
 
 target_compile_features(AdvancedEQTests PRIVATE cxx_std_20)

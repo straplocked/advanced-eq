@@ -32,6 +32,7 @@ EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p)
     glRenderer = std::make_unique<CurveDisplayRenderer> (*this);
 
     setComponentID ("curve.display");
+    setWantsKeyboardFocus (true);
 
     startTimerHz (Constants::kUITimerHz);
 }
@@ -318,6 +319,7 @@ void EqCurveDisplay::paint (juce::Graphics& g)
     drawFrequencyLabels (g);
     drawGainLabels (g);
     drawRangeButtons (g);
+    drawInteractionOverlays (g);
 }
 
 void EqCurveDisplay::paintSoftware (juce::Graphics& g)
@@ -366,6 +368,7 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
     drawFrequencyLabels (g);
     drawGainLabels (g);
     drawRangeButtons (g);
+    drawInteractionOverlays (g);
 }
 
 void EqCurveDisplay::drawGrid (juce::Graphics& g)
@@ -492,7 +495,7 @@ void EqCurveDisplay::drawBandCurves (juce::Graphics& g)
         }
 
         auto colour = ColourPalette::bandColour (b);
-        g.setColour (colour.withAlpha (b == selectedBand ? 0.5f : 0.2f));
+        g.setColour (colour.withAlpha (isBandSelected (b) ? 0.5f : 0.2f));
 
         // Fill under/over the curve relative to 0 dB line
         juce::Path fillPath (curvePath);
@@ -685,7 +688,7 @@ void EqCurveDisplay::drawBandHandles (juce::Graphics& g)
         float y = gainToY (gain);
 
         auto colour = ColourPalette::bandColour (b);
-        bool isSelected = (b == selectedBand);
+        bool isSelected = isBandSelected (b);
         bool isHovered = (b == hoveredBand);
         float radius = isSelected ? 5.0f : 4.0f;
 
@@ -764,7 +767,7 @@ void EqCurveDisplay::drawSpectrum (juce::Graphics& g,
 
 void EqCurveDisplay::drawTooltip (juce::Graphics& g)
 {
-    if (hoveredBand < 0 && selectedBand < 0)
+    if ((hoveredBand < 0 && selectedBand < 0) || valueEditor != nullptr)
         return;
 
     int band = (selectedBand >= 0) ? selectedBand : hoveredBand;
@@ -1088,12 +1091,183 @@ void EqCurveDisplay::activateBandAt (float freq, float gain)
     if (auto* param = apvts.getParameter (ParamIDs::bandParam (band, ParamIDs::kType)))
         param->setValueNotifyingHost (param->convertTo0to1 (0.0f));
 
+    selectOnly (band);
+}
+
+// --- Selection ---
+
+void EqCurveDisplay::notifySelection()
+{
+    if (onBandSelected)
+        onBandSelected (selectedBand);
+    repaint();
+}
+
+void EqCurveDisplay::selectOnly (int band)
+{
+    selection.fill (false);
+    if (band >= 0 && band < Constants::kMaxBands)
+        selection[(size_t) band] = true;
     selectedBand = band;
+}
+
+void EqCurveDisplay::clearSelection()
+{
+    selection.fill (false);
+    selectedBand = -1;
+}
+
+void EqCurveDisplay::setBandInSelection (int band, bool shouldBeSelected)
+{
+    if (band < 0 || band >= Constants::kMaxBands)
+        return;
+
+    selection[(size_t) band] = shouldBeSelected;
+
+    if (shouldBeSelected)
+    {
+        selectedBand = band;
+    }
+    else if (selectedBand == band)
+    {
+        selectedBand = -1;
+        for (int b = 0; b < Constants::kMaxBands; ++b)
+            if (selection[(size_t) b]) { selectedBand = b; break; }
+    }
+}
+
+void EqCurveDisplay::selectRangeTo (int band)
+{
+    // "Consecutive" means consecutive in frequency, the order the dots sit on screen
+    if (selectedBand < 0)
+    {
+        selectOnly (band);
+        return;
+    }
+
+    const float a = getParamValue (selectedBand, ParamIDs::kFrequency);
+    const float b = getParamValue (band, ParamIDs::kFrequency);
+    const float lo = juce::jmin (a, b), hi = juce::jmax (a, b);
+
+    auto& apvts = processor.getAPVTS();
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+    {
+        if (apvts.getRawParameterValue (ParamIDs::bandParam (i, ParamIDs::kActive))->load() < 0.5f)
+            continue;
+        const float f = getParamValue (i, ParamIDs::kFrequency);
+        if (f >= lo && f <= hi)
+            selection[(size_t) i] = true;
+    }
+    selectedBand = band;
+}
+
+void EqCurveDisplay::selectAllActive()
+{
+    auto& apvts = processor.getAPVTS();
+    selection.fill (false);
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        if (apvts.getRawParameterValue (ParamIDs::bandParam (b, ParamIDs::kActive))->load() >= 0.5f)
+            selection[(size_t) b] = true;
+
+    if (! isBandSelected (selectedBand))
+    {
+        selectedBand = -1;
+        for (int b = 0; b < Constants::kMaxBands; ++b)
+            if (selection[(size_t) b]) { selectedBand = b; break; }
+    }
+}
+
+int EqCurveDisplay::numSelected() const
+{
+    return (int) std::count (selection.begin(), selection.end(), true);
+}
+
+// --- Parameter helpers ---
+
+float EqCurveDisplay::getParamValue (int band, const char* suffix) const
+{
+    auto* raw = processor.getAPVTS().getRawParameterValue (ParamIDs::bandParam (band, suffix));
+    return raw != nullptr ? raw->load() : 0.0f;
+}
+
+void EqCurveDisplay::setParamValue (int band, const char* suffix, float value)
+{
+    if (auto* p = processor.getAPVTS().getParameter (ParamIDs::bandParam (band, suffix)))
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+}
+
+void EqCurveDisplay::snapshotSelection()
+{
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! selection[(size_t) b])
+            continue;
+        dragStart[(size_t) b] = { getParamValue (b, ParamIDs::kFrequency),
+                                  getParamValue (b, ParamIDs::kGain),
+                                  getParamValue (b, ParamIDs::kQ) };
+    }
+}
+
+void EqCurveDisplay::beginDragGestures()
+{
+    if (gesturesOpen)
+        return;
+    auto& apvts = processor.getAPVTS();
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        if (selection[(size_t) b])
+            for (auto* id : { ParamIDs::kFrequency, ParamIDs::kGain, ParamIDs::kQ })
+                if (auto* p = apvts.getParameter (ParamIDs::bandParam (b, id)))
+                    p->beginChangeGesture();
+    gesturesOpen = true;
+}
+
+void EqCurveDisplay::endDragGestures()
+{
+    if (! gesturesOpen)
+        return;
+    auto& apvts = processor.getAPVTS();
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        if (selection[(size_t) b])
+            for (auto* id : { ParamIDs::kFrequency, ParamIDs::kGain, ParamIDs::kQ })
+                if (auto* p = apvts.getParameter (ParamIDs::bandParam (b, id)))
+                    p->endChangeGesture();
+    gesturesOpen = false;
+}
+
+int EqCurveDisplay::createBand (float freq, float gain, int filterType, bool dynamic)
+{
+    const int band = findFirstInactiveBand();
+    if (band < 0)
+        return -1;
+
+    activateBandAt (freq, gain);
+    if (filterType != 0)
+        setParamValue (band, ParamIDs::kType, (float) filterType);
+    if (dynamic)
+        setParamValue (band, ParamIDs::kDynEnabled, 1.0f);
+
+    selectOnly (band);
+    return band;
+}
+
+void EqCurveDisplay::deleteSelectedBands()
+{
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        if (selection[(size_t) b])
+            setParamValue (b, ParamIDs::kActive, 0.0f);
+
+    if (isBandSelected (hoveredBand))
+        hoveredBand = -1;
+    clearSelection();
+    notifySelection();
 }
 
 void EqCurveDisplay::mouseDown (const juce::MouseEvent& e)
 {
     auto pos = e.position;
+    bandCreatedOnPress = -1;
+    dragMoved = false;
+    marqueeActive = false;
 
     // Check range button clicks
     if (e.mods.isLeftButtonDown())
@@ -1107,7 +1281,23 @@ void EqCurveDisplay::mouseDown (const juce::MouseEvent& e)
                 return;
             }
         }
+
+        if (getHelpButtonRect().contains (pos))
+        {
+            setShortcutHelpVisible (! showShortcutHelp);
+            return;
+        }
     }
+
+    // Any click closes the cheat sheet
+    if (showShortcutHelp)
+    {
+        setShortcutHelpVisible (false);
+        return;
+    }
+
+    if (valueEditor != nullptr)
+        closeValueEditor (true);
 
     // Sketch mode: capture drawing
     if (sketchMode && e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu())
@@ -1117,6 +1307,8 @@ void EqCurveDisplay::mouseDown (const juce::MouseEvent& e)
         sketchPoints.push_back (pos);
         return;
     }
+
+    grabKeyboardFocus();
 
     int band = findBandAtPosition (pos);
 
@@ -1130,36 +1322,121 @@ void EqCurveDisplay::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    // Second press of a double-click: mouseDoubleClick decides what it does
+    if (e.getNumberOfClicks() >= 2)
+        return;
+
+    const auto mods = toMods (e.mods);
+    dragMods = mods;
+    dragStartPos = pos;
+    lockedAxis = GraphGestures::Axis::Free;
+    pressedBand = band;
+
     if (band >= 0)
     {
-        selectedBand = band;
+        pressedBandWasSelected = isBandSelected (band);
+
+        switch (GraphGestures::dotClickFor (mods))
+        {
+            case GraphGestures::DotClick::ToggleSelection:
+                // Adding happens now; removing waits for mouse-up so that a
+                // Cmd-drag (Q) on an already selected dot keeps the group.
+                if (! pressedBandWasSelected)
+                    setBandInSelection (band, true);
+                else
+                    selectedBand = band;
+                break;
+
+            case GraphGestures::DotClick::RangeSelect:
+                if (! pressedBandWasSelected)
+                    selectRangeTo (band);
+                else
+                    selectedBand = band;
+                break;
+
+            case GraphGestures::DotClick::Select:
+            case GraphGestures::DotClick::NextShape:
+            case GraphGestures::DotClick::NextSlope:
+                if (! pressedBandWasSelected)
+                    selectOnly (band);
+                else
+                    selectedBand = band;
+                break;
+        }
+
         isDragging = true;
+    }
+    else if (mods.cmd || numSelected() == 0)
+    {
+        // Create: Cmd-click always, plain click only when nothing is selected
+        // (with a selection, a plain click deselects instead).
+        float clickFreq = xToFrequency (pos.x);
+        float peakFreq = mods.cmd ? 0.0f : spectrumAnalyzerPost.findNearestPeak (clickFreq, 0.3f);
+
+        if (peakFreq > 0.0f)
+            bandCreatedOnPress = createBand (peakFreq, 0.0f, 0, mods.alt);   // spectrum grab
+        else
+            bandCreatedOnPress = createBand (clickFreq, yToGain (pos.y), 0, mods.alt);
+
+        isDragging = bandCreatedOnPress >= 0;
     }
     else
     {
-        // Spectrum grab: check for spectrum peaks near click position
-        float clickFreq = xToFrequency (pos.x);
-        float peakFreq = spectrumAnalyzerPost.findNearestPeak (clickFreq, 0.3f);
-
-        if (peakFreq > 0.0f)
-        {
-            // Create a new band at the spectrum peak frequency, gain = 0 dB (ready to drag)
-            activateBandAt (peakFreq, 0.0f);
-        }
-        else
-        {
-            // Click on empty space: create new band at this position
-            float freq = clickFreq;
-            float gain = yToGain (pos.y);
-            activateBandAt (freq, gain);
-        }
-        isDragging = true;
+        // Background with a selection: deselect, and a drag draws a selection box
+        marqueeAdditive = mods.shift;
+        selectionBeforeMarquee = selection;
+        if (! marqueeAdditive)
+            clearSelection();
+        marqueeActive = true;
+        marqueeRect = { pos, pos };
+        isDragging = false;
     }
 
-    if (onBandSelected)
-        onBandSelected (selectedBand);
+    snapshotSelection();
+    notifySelection();
+}
 
-    repaint();
+void EqCurveDisplay::applyDrag (juce::Point<float> offset, const GraphGestures::Mods& mods)
+{
+    using namespace GraphGestures;
+
+    if (mods.alt)
+    {
+        if (lockedAxis == Axis::Free)
+            lockedAxis = resolveAxisLock (offset.x, offset.y);
+    }
+    else
+    {
+        lockedAxis = Axis::Free;
+    }
+
+    float dx = offset.x, dy = offset.y;
+    if (mods.alt && lockedAxis == Axis::Free)
+        return; // still deciding which axis the user means
+    if (lockedAxis == Axis::Horizontal) dy = 0.0f;
+    if (lockedAxis == Axis::Vertical)   dx = 0.0f;
+
+    const float scale = fineScale (mods);
+    const float h = (float) getHeight();
+    const float pixelsPerDb = h / (displayMaxDB - displayMinDB);
+    const auto target = dragTargetFor (mods);
+
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! selection[(size_t) b])
+            continue;
+        const auto& s = dragStart[(size_t) b];
+
+        setParamValue (b, ParamIDs::kFrequency,
+                       dragFrequency (s.freq, dx, (float) getWidth(),
+                                      Constants::kMinFrequency, Constants::kMaxFrequency, scale));
+
+        if (target == DragTarget::FrequencyQ)
+            setParamValue (b, ParamIDs::kQ, dragQ (s.q, dy, Constants::kMinQ, Constants::kMaxQ, scale));
+        else
+            setParamValue (b, ParamIDs::kGain,
+                           dragGain (s.gain, dy, pixelsPerDb, Constants::kMinGain, Constants::kMaxGain, scale));
+    }
 }
 
 void EqCurveDisplay::mouseDrag (const juce::MouseEvent& e)
@@ -1171,24 +1448,82 @@ void EqCurveDisplay::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
-    if (! isDragging || selectedBand < 0)
+    if (marqueeActive)
+    {
+        marqueeRect = juce::Rectangle<float> (dragStartPos, e.position);
+        selection = marqueeAdditive ? selectionBeforeMarquee : std::array<bool, Constants::kMaxBands> {};
+        auto& apvts = processor.getAPVTS();
+        for (int b = 0; b < Constants::kMaxBands; ++b)
+        {
+            if (apvts.getRawParameterValue (ParamIDs::bandParam (b, ParamIDs::kActive))->load() < 0.5f)
+                continue;
+            juce::Point<float> dot (frequencyToX (getParamValue (b, ParamIDs::kFrequency)),
+                                    gainToY (getParamValue (b, ParamIDs::kGain)));
+            if (marqueeRect.contains (dot))
+                selection[(size_t) b] = true;
+        }
+        selectedBand = -1;
+        for (int b = 0; b < Constants::kMaxBands; ++b)
+            if (selection[(size_t) b]) { selectedBand = b; break; }
+        repaint();
+        return;
+    }
+
+    if (! isDragging || numSelected() == 0)
         return;
 
-    float freq = juce::jlimit (Constants::kMinFrequency, Constants::kMaxFrequency,
-                                xToFrequency (e.position.x));
-    float gain = juce::jlimit (Constants::kMinGain, Constants::kMaxGain,
-                                yToGain (e.position.y));
+    auto offset = e.position - dragStartPos;
+    if (! dragMoved)
+    {
+        if (offset.getDistanceFromOrigin() < 2.0f)
+            return; // a click, not a drag
+        dragMoved = true;
+        beginDragGestures();
+    }
 
-    auto& apvts = processor.getAPVTS();
+    // Changing Shift or Cmd mid-drag re-anchors, so the band does not jump
+    // when the scale or the vertical target changes.
+    const auto mods = toMods (e.mods);
+    if (mods.shift != dragMods.shift || mods.cmd != dragMods.cmd)
+    {
+        snapshotSelection();
+        dragStartPos = e.position;
+        offset = {};
+        lockedAxis = GraphGestures::Axis::Free;
+    }
+    if (mods.alt != dragMods.alt)
+        lockedAxis = GraphGestures::Axis::Free;
+    dragMods = mods;
 
-    if (auto* param = apvts.getParameter (ParamIDs::bandParam (selectedBand, ParamIDs::kFrequency)))
-        param->setValueNotifyingHost (param->convertTo0to1 (freq));
-
-    if (auto* param = apvts.getParameter (ParamIDs::bandParam (selectedBand, ParamIDs::kGain)))
-        param->setValueNotifyingHost (param->convertTo0to1 (gain));
+    applyDrag (offset, mods);
 }
 
-void EqCurveDisplay::mouseUp (const juce::MouseEvent&)
+void EqCurveDisplay::applyDotClick (GraphGestures::DotClick action)
+{
+    auto& apvts = processor.getAPVTS();
+
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! selection[(size_t) b])
+            continue;
+
+        if (action == GraphGestures::DotClick::NextShape)
+        {
+            const int n = ParamIDs::getFilterTypeNames().size();
+            setParamValue (b, ParamIDs::kType,
+                           (float) GraphGestures::cycle ((int) getParamValue (b, ParamIDs::kType), n));
+        }
+        else if (action == GraphGestures::DotClick::NextSlope)
+        {
+            const int n = ParamIDs::getSlopeNames().size();
+            setParamValue (b, ParamIDs::kSlope,
+                           (float) GraphGestures::cycle ((int) getParamValue (b, ParamIDs::kSlope), n));
+        }
+    }
+    juce::ignoreUnused (apvts);
+}
+
+void EqCurveDisplay::mouseUp (const juce::MouseEvent& e)
 {
     if (isDrawingSketch)
     {
@@ -1198,7 +1533,32 @@ void EqCurveDisplay::mouseUp (const juce::MouseEvent&)
         repaint();
         return;
     }
+
+    if (marqueeActive)
+    {
+        marqueeActive = false;
+        notifySelection();
+        return;
+    }
+
+    endDragGestures();
+
+    // A click without a drag on a dot: the deferred click actions
+    if (isDragging && ! dragMoved && pressedBand >= 0 && bandCreatedOnPress < 0
+        && e.getNumberOfClicks() < 2)
+    {
+        const auto action = GraphGestures::dotClickFor (toMods (e.mods));
+        if (action == GraphGestures::DotClick::NextShape || action == GraphGestures::DotClick::NextSlope)
+            applyDotClick (action);
+        else if (action == GraphGestures::DotClick::ToggleSelection && pressedBandWasSelected)
+            setBandInSelection (pressedBand, false);
+        else if (action == GraphGestures::DotClick::Select && numSelected() > 1)
+            selectOnly (pressedBand);
+        notifySelection();
+    }
+
     isDragging = false;
+    pressedBand = -1;
 }
 
 void EqCurveDisplay::mouseMove (const juce::MouseEvent& e)
@@ -1212,8 +1572,9 @@ void EqCurveDisplay::mouseMove (const juce::MouseEvent& e)
         needsRepaint = true;
     }
 
-    // Show preview curve when hovering over empty space
-    bool shouldShowPreview = (band < 0 && ! isDragging);
+    // Preview curve: only where a plain click would create a band
+    bool shouldShowPreview = (band < 0 && ! isDragging && numSelected() == 0
+                              && ! getHelpButtonRect().contains (e.position));
     if (shouldShowPreview != showPreview
         || (shouldShowPreview && (std::abs (previewMouseX - e.position.x) > 0.5f
                                || std::abs (previewMouseY - e.position.y) > 0.5f)))
@@ -1240,46 +1601,328 @@ void EqCurveDisplay::mouseExit (const juce::MouseEvent&)
 
 void EqCurveDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (sketchMode || showShortcutHelp || getHelpButtonRect().contains (e.position))
+        return;
+    for (int i = 0; i < 4; ++i)
+        if (getRangeButtonRect (i).contains (e.position))
+            return;
+
+    const auto mods = toMods (e.mods);
+    const int shape = GraphGestures::shapeForCreationAt (e.position.x / (float) juce::jmax (1, getWidth()));
+
+    // The first press of this double-click already made a band here: just
+    // give it the shape for this spot (cut filter at the edges).
+    if (bandCreatedOnPress >= 0)
+    {
+        if (shape != 0)
+        {
+            setParamValue (bandCreatedOnPress, ParamIDs::kType, (float) shape);
+            setParamValue (bandCreatedOnPress, ParamIDs::kGain, 0.0f);
+        }
+        bandCreatedOnPress = -1;
+        repaint();
+        return;
+    }
+
     int band = findBandAtPosition (e.position);
     if (band >= 0)
     {
-        // Deactivate the band
-        auto& apvts = processor.getAPVTS();
-        if (auto* param = apvts.getParameter (ParamIDs::bandParam (band, ParamIDs::kActive)))
-            param->setValueNotifyingHost (0.0f);
-
-        if (selectedBand == band)
-        {
-            selectedBand = -1;
-            if (onBandSelected)
-                onBandSelected (selectedBand);
-        }
-        if (hoveredBand == band)
-            hoveredBand = -1;
-
-        repaint();
+        selectOnly (band);
+        notifySelection();
+        openValueEditor (band, 0);
+        return;
     }
+
+    const float gain = (shape == 0) ? yToGain (e.position.y) : 0.0f;
+    if (createBand (xToFrequency (e.position.x), gain, shape, mods.alt) >= 0)
+        notifySelection();
 }
 
 void EqCurveDisplay::mouseWheelMove (const juce::MouseEvent& e,
                                       const juce::MouseWheelDetails& wheel)
 {
+    using namespace GraphGestures;
+
     int band = findBandAtPosition (e.position);
     if (band < 0)
         band = selectedBand;
     if (band < 0)
+    {
+        Component::mouseWheelMove (e, wheel);
+        return;
+    }
+
+    float delta = std::abs (wheel.deltaY) > 1.0e-9f ? wheel.deltaY : -wheel.deltaX;
+    if (wheel.isReversed)
+        delta = -delta;
+    if (std::abs (delta) < 1.0e-9f)
         return;
 
+    const auto mods = toMods (e.mods);
+    const float scale = fineScale (mods);
+
+    // Over a selected dot the wheel moves the whole selection, otherwise just that band
+    std::array<bool, Constants::kMaxBands> targets {};
+    if (isBandSelected (band))
+        targets = selection;
+    else
+        targets[(size_t) band] = true;
+
+    auto isCut = [this] (int b)
+    {
+        auto t = static_cast<FilterType> ((int) getParamValue (b, ParamIDs::kType));
+        return t == FilterType::HighPass || t == FilterType::LowPass;
+    };
+
+    const auto target = wheelTargetFor (mods, isCut (band));
+    const int slopeSteps = (target == WheelTarget::Slope) ? consumeSlopeSteps (slopeWheelAccumulator, delta) : 0;
+
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! targets[(size_t) b])
+            continue;
+
+        switch (target)
+        {
+            case WheelTarget::Q:
+                setParamValue (b, ParamIDs::kQ,
+                               wheelQ (getParamValue (b, ParamIDs::kQ), delta, Constants::kMinQ, Constants::kMaxQ, scale));
+                break;
+
+            case WheelTarget::Slope:
+                if (slopeSteps != 0 && isCut (b))
+                {
+                    const int n = ParamIDs::getSlopeNames().size();
+                    const int s = juce::jlimit (0, n - 1, (int) getParamValue (b, ParamIDs::kSlope) + slopeSteps);
+                    setParamValue (b, ParamIDs::kSlope, (float) s);
+                }
+                break;
+
+            case WheelTarget::Gain:
+                setParamValue (b, ParamIDs::kGain,
+                               wheelDb (getParamValue (b, ParamIDs::kGain), delta,
+                                        Constants::kMinGain, Constants::kMaxGain, scale));
+                break;
+
+            case WheelTarget::DynamicRange:
+            case WheelTarget::GainAndRange:
+            {
+                // Dynamic range on a static band turns it into a dynamic band
+                if (getParamValue (b, ParamIDs::kDynEnabled) < 0.5f)
+                    setParamValue (b, ParamIDs::kDynEnabled, 1.0f);
+
+                const float range = getParamValue (b, ParamIDs::kDynRange);
+                if (target == WheelTarget::GainAndRange)
+                {
+                    // Reverse-linked: gain goes one way, range the other, so the
+                    // band's loudest-moment response stays where it was.
+                    const float g0 = getParamValue (b, ParamIDs::kGain);
+                    const float g1 = wheelDb (g0, delta, Constants::kMinGain, Constants::kMaxGain, scale);
+                    setParamValue (b, ParamIDs::kGain, g1);
+                    setParamValue (b, ParamIDs::kDynRange,
+                                   juce::jlimit (Constants::kMinRange, Constants::kMaxRange, range - (g1 - g0)));
+                }
+                else
+                {
+                    setParamValue (b, ParamIDs::kDynRange,
+                                   wheelDb (range, delta, Constants::kMinRange, Constants::kMaxRange, scale));
+                }
+                break;
+            }
+        }
+    }
+    repaint();
+}
+
+// --- Keyboard ---
+
+void EqCurveDisplay::nudgeSelection (int dFreq, int dGain, int dQ, bool fine)
+{
+    const float scale = fine ? GraphGestures::kFineFactor : 1.0f;
     auto& apvts = processor.getAPVTS();
-    auto* qParam = apvts.getParameter (ParamIDs::bandParam (band, ParamIDs::kQ));
-    if (qParam == nullptr)
-        return;
 
-    // Scroll up = increase Q (narrower), scroll down = decrease Q (wider)
-    float currentQ = qParam->convertFrom0to1 (qParam->getValue());
-    float delta = wheel.deltaY * currentQ * 0.3f;
-    float newQ = juce::jlimit (Constants::kMinQ, Constants::kMaxQ, currentQ + delta);
-    qParam->setValueNotifyingHost (qParam->convertTo0to1 (newQ));
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! selection[(size_t) b])
+            continue;
+
+        const char* id = dFreq != 0 ? ParamIDs::kFrequency : (dGain != 0 ? ParamIDs::kGain : ParamIDs::kQ);
+        auto* p = apvts.getParameter (ParamIDs::bandParam (b, id));
+        if (p == nullptr)
+            continue;
+
+        float v = getParamValue (b, id);
+        if (dFreq != 0)
+            v = GraphGestures::nudgeFrequency (v, dFreq, Constants::kMinFrequency, Constants::kMaxFrequency, scale);
+        else if (dGain != 0)
+            v = juce::jlimit (Constants::kMinGain, Constants::kMaxGain,
+                              v + (float) dGain * GraphGestures::kArrowDb * scale);
+        else
+            v = GraphGestures::nudgeQ (v, dQ, Constants::kMinQ, Constants::kMaxQ, scale);
+
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
+        p->endChangeGesture();
+    }
+    repaint();
+}
+
+bool EqCurveDisplay::keyPressed (const juce::KeyPress& key)
+{
+    const auto m = key.getModifiers();
+    const int code = key.getKeyCode();
+
+    if (key.getTextCharacter() == '?' || (code == '/' && m.isShiftDown()))
+    {
+        setShortcutHelpVisible (! showShortcutHelp);
+        return true;
+    }
+
+    if (code == juce::KeyPress::escapeKey)
+    {
+        if (showShortcutHelp)
+            setShortcutHelpVisible (false);
+        else
+        {
+            clearSelection();
+            notifySelection();
+        }
+        return true;
+    }
+
+    if (m.isCommandDown() && (code == 'A' || code == 'a'))
+    {
+        selectAllActive();
+        notifySelection();
+        return true;
+    }
+
+    if (numSelected() == 0)
+        return false;
+
+    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
+    {
+        deleteSelectedBands();
+        return true;
+    }
+
+    const bool fine = m.isShiftDown();
+    if (code == juce::KeyPress::leftKey)  { nudgeSelection (-1, 0, 0, fine); return true; }
+    if (code == juce::KeyPress::rightKey) { nudgeSelection (+1, 0, 0, fine); return true; }
+    if (code == juce::KeyPress::upKey)
+    {
+        m.isCommandDown() ? nudgeSelection (0, 0, +1, fine) : nudgeSelection (0, +1, 0, fine);
+        return true;
+    }
+    if (code == juce::KeyPress::downKey)
+    {
+        m.isCommandDown() ? nudgeSelection (0, 0, -1, fine) : nudgeSelection (0, -1, 0, fine);
+        return true;
+    }
+
+    return false;
+}
+
+void EqCurveDisplay::modifierKeysChanged (const juce::ModifierKeys&)
+{
+    if (hoveredBand >= 0 || numSelected() > 0)
+        repaint();
+}
+
+// --- Value entry ---
+
+void EqCurveDisplay::openValueEditor (int band, int field)
+{
+    if (valueEditor == nullptr)
+    {
+        valueEditor = std::make_unique<ValueEntryEditor>();
+        valueEditor->setJustification (juce::Justification::centred);
+        valueEditor->setSelectAllWhenFocused (true);
+        valueEditor->setFont (juce::Font (juce::FontOptions (13.0f)));
+        valueEditor->setColour (juce::TextEditor::backgroundColourId, ColourPalette::controlBar().withAlpha (0.97f));
+        valueEditor->setColour (juce::TextEditor::textColourId, ColourPalette::textBright());
+        valueEditor->setColour (juce::TextEditor::outlineColourId, ColourPalette::bandColour (band));
+        valueEditor->setColour (juce::TextEditor::focusedOutlineColourId, ColourPalette::bandColour (band));
+        valueEditor->onReturnKey = [this] { closeValueEditor (true); };
+        valueEditor->onEscapeKey = [this] { closeValueEditor (false); };
+        valueEditor->onFocusLost = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<EqCurveDisplay> (this)]
+                                                                            { if (sp != nullptr && sp->valueEditor != nullptr && ! sp->valueEditor->hasKeyboardFocus (true)) sp->closeValueEditor (true); }); };
+        valueEditor->onTab = [this] (bool backwards)
+        {
+            commitValueEditor();
+            openValueEditor (valueEditBand, GraphGestures::cycle (valueEditField, 3, backwards ? -1 : 1));
+        };
+        addAndMakeVisible (*valueEditor);
+    }
+
+    valueEditBand = band;
+    valueEditField = field;
+
+    juce::String text;
+    if (field == 0)      text = FrequencyUtils::formatFrequency (getParamValue (band, ParamIDs::kFrequency));
+    else if (field == 1) text = juce::String (getParamValue (band, ParamIDs::kGain), 1) + " dB";
+    else                 text = juce::String (getParamValue (band, ParamIDs::kQ), 2);
+
+    const float x = frequencyToX (getParamValue (band, ParamIDs::kFrequency));
+    const float y = gainToY (getParamValue (band, ParamIDs::kGain));
+    auto r = juce::Rectangle<float> (x - 45.0f, y - 44.0f, 90.0f, 22.0f);
+    if (r.getY() < 24.0f) r.setY (y + 18.0f);
+    r = r.constrainedWithin (getLocalBounds().toFloat().reduced (2.0f));
+
+    valueEditor->setBounds (r.toNearestInt());
+    valueEditor->setText (text, false);
+    valueEditor->grabKeyboardFocus();
+    valueEditor->selectAll();
+    repaint();
+}
+
+bool EqCurveDisplay::commitValueEditor()
+{
+    if (valueEditor == nullptr || valueEditBand < 0)
+        return false;
+
+    const auto text = valueEditor->getText().trim();
+    float v = 0.0f;
+    const char* id = ParamIDs::kFrequency;
+
+    if (valueEditField == 0)
+    {
+        v = GraphGestures::parseFrequency (text.toRawUTF8());
+        if (v <= 0.0f) return false;
+        v = juce::jlimit (Constants::kMinFrequency, Constants::kMaxFrequency, v);
+    }
+    else
+    {
+        auto num = text.retainCharacters ("0123456789.-+");
+        if (num.isEmpty()) return false;
+        v = num.getFloatValue();
+        if (valueEditField == 1) { id = ParamIDs::kGain; v = juce::jlimit (Constants::kMinGain, Constants::kMaxGain, v); }
+        else                     { id = ParamIDs::kQ;    v = juce::jlimit (Constants::kMinQ, Constants::kMaxQ, v); }
+    }
+
+    if (auto* p = processor.getAPVTS().getParameter (ParamIDs::bandParam (valueEditBand, id)))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
+        p->endChangeGesture();
+    }
+    return true;
+}
+
+void EqCurveDisplay::closeValueEditor (bool commit)
+{
+    if (valueEditor == nullptr)
+        return;
+    if (commit)
+        commitValueEditor();
+
+    // Delete after this call stack unwinds (we may be inside the editor's own callback)
+    auto* dying = valueEditor.release();
+    removeChildComponent (dying);
+    juce::MessageManager::callAsync ([dying] { delete dying; });
+    valueEditBand = -1;
+    grabKeyboardFocus();
+    repaint();
 }
 
 void EqCurveDisplay::showBandContextMenu (int band)
@@ -1380,11 +2023,10 @@ void EqCurveDisplay::showBandContextMenu (int band)
                 if (auto* param = apvts2.getParameter (ParamIDs::bandParam (band, ParamIDs::kActive)))
                     param->setValueNotifyingHost (0.0f);
 
-                if (selectedBand == band)
+                if (isBandSelected (band))
                 {
-                    selectedBand = -1;
-                    if (onBandSelected)
-                        onBandSelected (selectedBand);
+                    setBandInSelection (band, false);
+                    notifySelection();
                 }
             }
             else if (result == 3) // Reset
@@ -1469,9 +2111,8 @@ void EqCurveDisplay::showBandContextMenu (int band)
                 if (auto* p = apvts2.getParameter (ParamIDs::bandParam (band, ParamIDs::kActive)))
                     p->setValueNotifyingHost (0.0f);
 
-                selectedBand = bandL;
-                if (onBandSelected)
-                    onBandSelected (selectedBand);
+                selectOnly (bandL);
+                notifySelection();
             }
             else if (result == 5) // Copy Band
             {
@@ -1532,10 +2173,8 @@ void EqCurveDisplay::showEmptySpaceContextMenu (float freq, float gain)
                     if (auto* p = apvts2.getParameter (ParamIDs::bandParam (newBand, ParamIDs::kActive)))
                         p->setValueNotifyingHost (1.0f);
                     pasteBandFromClipboard (newBand);
-                    selectedBand = newBand;
-                    if (onBandSelected)
-                        onBandSelected (selectedBand);
-                    repaint();
+                    selectOnly (newBand);
+                    notifySelection();
                 }
             }
         });
@@ -1750,4 +2389,185 @@ void EqCurveDisplay::processSketch()
         if (auto* p = apvts.getParameter (ParamIDs::bandParam (bandIdx, ParamIDs::kQ)))
             p->setValueNotifyingHost (p->convertTo0to1 (mb.q));
     }
+}
+
+// --- Interaction overlays: selection box, value entry label, hints, cheat sheet ---
+
+namespace
+{
+   #if JUCE_MAC
+    const juce::String kCmd = "Cmd", kAlt = "Opt";
+   #else
+    const juce::String kCmd = "Ctrl", kAlt = "Alt";
+   #endif
+}
+
+juce::Rectangle<float> EqCurveDisplay::getHelpButtonRect() const
+{
+    return getRangeButtonRect (0).translated (-28.0f, 0.0f).withWidth (22.0f);
+}
+
+void EqCurveDisplay::drawHelpButton (juce::Graphics& g)
+{
+    auto rect = getHelpButtonRect();
+    g.setColour (showShortcutHelp ? ColourPalette::compositeCurve().withAlpha (0.35f)
+                                  : ColourPalette::knobBackground());
+    g.fillRoundedRectangle (rect, 3.0f);
+    g.setColour (ColourPalette::gridLine().withAlpha (0.5f));
+    g.drawRoundedRectangle (rect, 3.0f, 0.5f);
+    g.setColour (showShortcutHelp ? ColourPalette::textBright() : ColourPalette::axisText());
+    g.setFont (Fonts::getBold (12.0f));
+    g.drawText ("?", rect, juce::Justification::centred, false);
+}
+
+void EqCurveDisplay::drawModifierHint (juce::Graphics& g)
+{
+    // One line of context help at the bottom of the graph: what the mouse does
+    // right now, given the band under it and the modifiers held.
+    const auto mods = juce::ModifierKeys::currentModifiers;
+    const bool overDot = hoveredBand >= 0;
+    const bool hasSelection = numSelected() > 0;
+    if (! overDot && ! (hasSelection && (mods.isCommandDown() || mods.isAltDown() || mods.isShiftDown()))
+        && ! isDragging)
+        return;
+
+    juce::String text;
+    if (isDragging && dragMoved)
+    {
+        if (mods.isAltDown())
+            text = lockedAxis == GraphGestures::Axis::Vertical ? "Locked: vertical only" : "Locked: frequency only";
+        else if (mods.isCommandDown())
+            text = "Dragging Q (up = narrower)";
+        else
+            text = "Dragging frequency + gain";
+        if (mods.isShiftDown())
+            text << "  |  fine";
+    }
+    else if (mods.isCommandDown() && mods.isAltDown())
+        text = kCmd + "+" + kAlt + ": click = next shape  |  wheel = gain + range (linked)";
+    else if (mods.isAltDown() && mods.isShiftDown())
+        text = kAlt + "+Shift: click = next slope";
+    else if (mods.isCommandDown())
+        text = kCmd + ": drag = Q  |  wheel = gain  |  click = add to selection";
+    else if (mods.isAltDown())
+        text = kAlt + ": drag = lock axis  |  wheel = dynamic range";
+    else if (mods.isShiftDown())
+        text = "Shift: fine drag/wheel  |  click = select range";
+    else
+        text = "Drag: freq/gain   Wheel: Q   " + kCmd + ": Q/gain   " + kAlt + ": lock/range   "
+             "Shift: fine   Double-click: type values   ?: all shortcuts";
+
+    g.setFont (11.0f);
+    const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 14.0f;
+    auto r = juce::Rectangle<float> (8.0f, (float) getHeight() - 38.0f, tw, 17.0f);
+    g.setColour (ColourPalette::controlBar().withAlpha (0.85f));
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (ColourPalette::gridLine().withAlpha (0.6f));
+    g.drawRoundedRectangle (r, 4.0f, 0.5f);
+    g.setColour (ColourPalette::textBright().withAlpha (0.9f));
+    g.drawText (text, r, juce::Justification::centred, false);
+}
+
+void EqCurveDisplay::drawShortcutSheet (juce::Graphics& g)
+{
+    struct Row { juce::String keys, action; };
+    const std::vector<std::pair<juce::String, std::vector<Row>>> sections = {
+        { "Bands", {
+            { "Drag dot", "Frequency + gain (all selected)" },
+            { kCmd + " + drag", "Frequency + Q" },
+            { kAlt + " + drag", "Lock to one axis" },
+            { "Shift + drag / wheel", "Fine adjust" },
+            { "Wheel", "Q  (cut filters: slope)" },
+            { kCmd + " + wheel", "Gain" },
+            { kAlt + " + wheel", "Dynamic range (makes band dynamic)" },
+            { kCmd + " + " + kAlt + " + wheel", "Gain and range, reverse-linked" },
+            { kCmd + " + " + kAlt + " + click", "Next filter shape" },
+            { kAlt + " + Shift + click", "Next slope" },
+            { "Double-click dot", "Type values (Tab: freq/gain/Q, e.g. 2k, A4)" } } },
+        { "Create & select", {
+            { "Click empty", "New band (if none selected) / deselect" },
+            { "Double-click / " + kCmd + " + click", "New band (edges: cut filter)" },
+            { kAlt + " + create", "Dynamic band" },
+            { kCmd + " + click dot", "Add / remove from selection" },
+            { "Shift + click dot", "Select range" },
+            { "Drag empty", "Selection box (Shift: add)" } } },
+        { "Keys", {
+            { "Left / Right", "Frequency -/+ 1 semitone" },
+            { "Up / Down", "Gain -/+ 0.5 dB" },
+            { kCmd + " + Up / Down", "Q" },
+            { "Delete", "Remove selected bands" },
+            { kCmd + " + A  /  Esc", "Select all  /  deselect" },
+            { "?", "Show / hide this sheet" } } } };
+
+    auto area = getLocalBounds().toFloat().reduced (40.0f, 30.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillAll();
+    g.setColour (ColourPalette::controlBar().withAlpha (0.96f));
+    g.fillRoundedRectangle (area, 8.0f);
+    g.setColour (ColourPalette::compositeCurve().withAlpha (0.6f));
+    g.drawRoundedRectangle (area, 8.0f, 1.0f);
+
+    auto inner = area.reduced (18.0f, 12.0f);
+    g.setColour (ColourPalette::textBright());
+    g.setFont (Fonts::getBold (15.0f));
+    g.drawText ("Mouse & keyboard", inner.removeFromTop (22.0f), juce::Justification::centredLeft, false);
+    g.setFont (11.0f);
+    g.setColour (ColourPalette::axisText());
+    g.drawText ("Click anywhere or press Esc to close", inner.removeFromTop (16.0f), juce::Justification::centredLeft, false);
+    inner.removeFromTop (6.0f);
+
+    // Two columns: Bands on the left, the rest on the right
+    auto left = inner.removeFromLeft (inner.getWidth() * 0.52f);
+    auto right = inner.withTrimmedLeft (12.0f);
+    const float rowH = juce::jmin (17.0f, (inner.getHeight() - 40.0f) / 13.0f);
+
+    auto drawSection = [&] (juce::Rectangle<float>& col, const juce::String& title, const std::vector<Row>& rows)
+    {
+        g.setColour (ColourPalette::compositeCurve());
+        g.setFont (Fonts::getBold (12.0f));
+        g.drawText (title, col.removeFromTop (rowH + 2.0f), juce::Justification::centredLeft, false);
+        g.setFont (11.5f);
+        for (auto& r : rows)
+        {
+            auto line = col.removeFromTop (rowH);
+            auto keyArea = line.removeFromLeft (juce::jmin (150.0f, line.getWidth() * 0.42f));
+            g.setColour (ColourPalette::textBright());
+            g.drawText (r.keys, keyArea, juce::Justification::centredLeft, true);
+            g.setColour (ColourPalette::axisText());
+            g.drawText (r.action, line, juce::Justification::centredLeft, true);
+        }
+        col.removeFromTop (8.0f);
+    };
+
+    drawSection (left, sections[0].first, sections[0].second);
+    drawSection (right, sections[1].first, sections[1].second);
+    drawSection (right, sections[2].first, sections[2].second);
+}
+
+void EqCurveDisplay::drawInteractionOverlays (juce::Graphics& g)
+{
+    if (marqueeActive && ! marqueeRect.isEmpty())
+    {
+        g.setColour (ColourPalette::compositeCurve().withAlpha (0.10f));
+        g.fillRect (marqueeRect);
+        g.setColour (ColourPalette::compositeCurve().withAlpha (0.7f));
+        g.drawRect (marqueeRect, 1.0f);
+    }
+
+    if (valueEditor != nullptr && valueEditBand >= 0)
+    {
+        static const char* names[] = { "Frequency", "Gain", "Q" };
+        auto r = valueEditor->getBounds().toFloat().translated (0.0f, -14.0f).withHeight (13.0f);
+        g.setFont (10.5f);
+        g.setColour (ColourPalette::textBright().withAlpha (0.85f));
+        g.drawText (juce::String (names[valueEditField]) + "  (Tab: next)", r.expanded (30.0f, 0.0f),
+                    juce::Justification::centred, false);
+    }
+
+    drawHelpButton (g);
+
+    if (showShortcutHelp)
+        drawShortcutSheet (g);
+    else
+        drawModifierHint (g);
 }

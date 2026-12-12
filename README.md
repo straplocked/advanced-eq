@@ -42,7 +42,7 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **57 factory presets** across Instruments, Bus, and Mastering categories, plus user preset save/load
 
 ### UI
-- **Interactive curve** -- click to create bands, drag to adjust, scroll to change Q, double-click to remove
+- **Interactive curve** -- click to create bands, drag to adjust, scroll to change Q, plus large-screen-EQ style modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag to lock an axis, Shift for fine moves, Cmd/Alt + wheel for gain and dynamic range, multi-select, typed values on double-click, arrow-key nudges. Press `?` on the graph for the full list
 - **Piano overlay** with note markers along the frequency axis
 - **Output level meter** with peak and RMS display
 - **Window size presets:** Mini, Small, Medium, Large, XL
@@ -59,6 +59,8 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | A 24 dB/oct high-pass at 40 Hz, a +5 dB bell at 2.5 kHz and a +3 dB high shelf at 9 kHz, with the pre/post analyzer. | Dragging the bell's node: frequency and gain follow the mouse, the readout and band controls update live. |
 | ![Linear Phase](docs/images/overnight-eq-linear-phase-menu.png) | ![Dynamic band](docs/images/overnight-eq-dynamic-band.png) |
 | Processing mode set to Linear Phase. | A dynamic bell at 250 Hz (Dyn on, threshold -40 dB, range -9 dB). The curve shows the static setting; the display does not draw the dynamic gain. |
+| ![Modifiers](docs/images/eq-modifiers-wheel-drag.gif) | ![Cheat sheet](docs/images/eq-modifiers-cheat-sheet.png) |
+| Wheel for Q, Ctrl/Cmd + wheel for gain, Alt/Opt-drag locked to frequency, Ctrl/Cmd-drag for Q, Shift-drag for fine moves (`tools/capture_modifiers.sh`). | The in-plugin mouse and keyboard cheat sheet (`?`). |
 
 ## Plugin Formats
 

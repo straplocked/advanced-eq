@@ -82,20 +82,38 @@ curveDisplay.setBounds (bounds);                           // Remaining space fo
 
 All mouse interactions are handled by the `EqCurveDisplay` component:
 
-### Mouse Actions
+### Mouse and Keyboard Actions
 
-| Action | Target | Result |
-|--------|--------|--------|
-| Left-click | Empty space | Create a new band at the clicked frequency/gain position. Finds the first inactive band slot, activates it, and sets its frequency and gain. |
-| Left-click | Band handle | Select the band. Notifies `BottomControlStrip` via the `onBandSelected` callback. |
-| Left-drag | Band handle | Adjust frequency (X axis, logarithmic) and gain (Y axis, linear dB). Both parameters are updated in real-time via `setValueNotifyingHost()`. |
-| Scroll wheel | Over a band | Adjust Q factor. Scrolling up narrows the filter (increases Q), scrolling down widens it (decreases Q). |
-| Double-click | Band handle | Deactivate the band (sets `active` parameter to false). |
-| Right-click | Band handle | Opens a context menu with options: bypass/enable, delete, set type submenu, set slope submenu, set stereo placement submenu, reset to defaults. |
-| Right-click | Empty space | Opens a context menu with "Add Band Here" option. |
-| Mouse move | Empty space | Shows a preview curve -- a temporary Bell filter at the mouse position (frequency from X, gain from Y). |
-| Mouse move | Band handle | Shows a hover glow effect on the handle. |
-| Mouse exit | Component | Clears hover state and hides the preview curve. |
+The gesture rules live in `source/ui/components/GraphGestures.h` (pure, unit tested in `tests/GraphGestureTests.cpp`); `EqCurveDisplay` applies them to the band parameters. "Cmd" is Command on macOS and Ctrl on Windows/Linux; "Alt" is Option on macOS. Pressing `?` (or the `?` button left of the range buttons) shows the same table inside the plugin, and a hint line at the bottom of the graph shows what the mouse does with the modifiers currently held.
+
+| Gesture | Result |
+|---|---|
+| Drag a dot | Frequency + gain of every selected band (relative moves, so groups keep their spacing) |
+| Cmd + drag | Frequency + Q (vertical = Q, up = narrower) |
+| Alt + drag | Lock to one axis, picked by the first ~4 px of movement |
+| Shift + drag / wheel / arrow | Fine adjustment (x0.15). Pressing or releasing Shift or Cmd mid-drag re-anchors, so nothing jumps |
+| Wheel over a dot | Q; on high/low-pass bands, slope (whole steps, trackpad deltas accumulate) |
+| Cmd + wheel | Gain |
+| Alt + wheel | Dynamic range (turns the band dynamic) |
+| Cmd + Alt + wheel | Gain and dynamic range, reverse-linked |
+| Cmd + click dot | Add to / remove from the selection |
+| Shift + click dot | Select every band between the focused one and this one (by frequency) |
+| Cmd + Alt + click dot | Next filter shape (selected bands) |
+| Alt + Shift + click dot | Next slope (selected bands) |
+| Double-click dot | Type values: frequency (`100`, `2k`, `2.5 kHz`, `A4`, `C#2+13`), Tab to gain, Tab to Q; Enter commits, Esc cancels |
+| Click empty space | New band when nothing is selected (spectrum grab still applies); with a selection, deselects |
+| Double-click / Cmd + click empty space | Always a new band; at the far left/right edge a high-/low-pass |
+| Alt + any creation | Dynamic band |
+| Drag empty space (with a selection) | Selection box (Shift: add to the selection) |
+| Arrow keys | Left/right: frequency -/+ 1 semitone; up/down: gain -/+ 0.5 dB; Cmd + up/down: Q |
+| Delete / Backspace | Remove the selected bands |
+| Cmd + A / Esc | Select all / deselect (Esc also closes the cheat sheet) |
+| Right-click | Context menu (bypass/enable, delete, type, slope, stereo, reset, MIDI learn) |
+| Knobs in the band strip | Cmd + click or double-click resets to default; Shift + drag is fine |
+
+Drags open host change gestures (`beginChangeGesture` / `endChangeGesture`) for frequency, gain and Q of every selected band, so automation writes and host undo treat a drag as one move.
+
+![Wheel and modifier drags](images/eq-modifiers-wheel-drag.gif)
 
 ### Band Selection Flow
 

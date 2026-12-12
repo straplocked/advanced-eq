@@ -25,6 +25,7 @@
 #include "../../analyzer/SpectrumAnalyzer.h"
 #include "../LookAndFeel/ColourPalette.h"
 #include "CurveDisplayRenderer.h"
+#include "GraphGestures.h"
 
 /**
  * @class EqCurveDisplay
@@ -34,12 +35,17 @@
  * spectrum analyzer overlay (pre- and post-EQ). Handles all mouse interaction
  * for creating, selecting, and editing EQ bands.
  *
- * **Interaction model:**
- * - Click empty space: create a new band at that frequency/gain
- * - Click handle: select an existing band
- * - Drag handle: adjust frequency (X axis) and gain (Y axis)
- * - Scroll on band: adjust Q factor
- * - Double-click handle: deactivate band
+ * **Interaction model** (full table in GraphGestures.h; press ? in the
+ * display for the in-plugin cheat sheet):
+ * - Drag a dot: frequency + gain of every selected band (Cmd: Q, Alt: lock
+ *   axis, Shift: fine)
+ * - Wheel over a dot: Q (cut filters: slope; Cmd: gain; Alt: dynamic range)
+ * - Click / Cmd-click / Shift-click a dot: select / add / select range
+ * - Double-click a dot: type exact frequency, gain and Q
+ * - Click empty space: new band when nothing is selected, otherwise deselect;
+ *   double-click or Cmd-click always creates (Alt: dynamic band)
+ * - Drag empty space with a selection: rubber-band select
+ * - Keys: arrows nudge, Delete removes, Cmd+A selects all, Esc deselects
  * - Right-click: context menu (bypass, delete, set type/slope/stereo, reset)
  *
  * @see ProcessingChain, BottomControlStrip
@@ -101,6 +107,22 @@ public:
      */
     void mouseExit (const juce::MouseEvent& e) override;
 
+    /** @brief Arrow-key nudges, Delete, Cmd+A, Esc and ? (shortcut sheet). */
+    bool keyPressed (const juce::KeyPress& key) override;
+
+    /** @brief Repaints the modifier hint line when Shift/Alt/Cmd change. */
+    void modifierKeysChanged (const juce::ModifierKeys& mods) override;
+
+    /** @brief True if the band is part of the multi-selection. */
+    bool isBandSelected (int band) const
+    {
+        return band >= 0 && band < Constants::kMaxBands && selection[(size_t) band];
+    }
+
+    /** @brief Shows or hides the mouse/keyboard cheat sheet overlay. */
+    void setShortcutHelpVisible (bool visible) { showShortcutHelp = visible; repaint(); }
+    bool isShortcutHelpVisible() const { return showShortcutHelp; }
+
     /** @brief Returns the index of the currently selected band, or -1 if none.
      *  @return The selected band index.
      */
@@ -158,9 +180,80 @@ private:
     juce::Rectangle<float> getRangeButtonRect (int index) const;
 
     // Interaction state
-    int selectedBand = -1;
+    int selectedBand = -1;   // focused band (bottom strip, tooltip)
     int hoveredBand = -1;
     bool isDragging = false;
+
+    // --- Multi-selection and gestures (see GraphGestures.h) ---
+    std::array<bool, Constants::kMaxBands> selection {};
+    void selectOnly (int band);
+    void clearSelection();
+    void setBandInSelection (int band, bool shouldBeSelected);
+    void selectRangeTo (int band);
+    void selectAllActive();
+    int numSelected() const;
+    void notifySelection();
+
+    struct BandSnapshot { float freq = 1000.0f, gain = 0.0f, q = 1.0f; };
+    std::array<BandSnapshot, Constants::kMaxBands> dragStart {};
+    juce::Point<float> dragStartPos;
+    GraphGestures::Mods dragMods;
+    GraphGestures::Axis lockedAxis = GraphGestures::Axis::Free;
+    bool dragMoved = false;
+    bool gesturesOpen = false;
+    int pressedBand = -1;
+    bool pressedBandWasSelected = false;
+    int bandCreatedOnPress = -1;
+    float slopeWheelAccumulator = 0.0f;
+
+    bool marqueeActive = false;
+    bool marqueeAdditive = false;
+    std::array<bool, Constants::kMaxBands> selectionBeforeMarquee {};
+    juce::Rectangle<float> marqueeRect;
+
+    static GraphGestures::Mods toMods (const juce::ModifierKeys& m)
+    {
+        return { m.isShiftDown(), m.isAltDown(), m.isCommandDown() };
+    }
+    float getParamValue (int band, const char* suffix) const;
+    void setParamValue (int band, const char* suffix, float value);
+    void snapshotSelection();
+    void beginDragGestures();
+    void endDragGestures();
+    void applyDrag (juce::Point<float> offset, const GraphGestures::Mods& mods);
+    void applyDotClick (GraphGestures::DotClick action);
+    void deleteSelectedBands();
+    int createBand (float freq, float gain, int filterType, bool dynamic);
+    void nudgeSelection (int dFreq, int dGain, int dQ, bool fine);
+
+    // --- Value entry (double-click a dot) ---
+    struct ValueEntryEditor : public juce::TextEditor
+    {
+        std::function<void (bool backwards)> onTab;
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k.getKeyCode() == juce::KeyPress::tabKey && onTab)
+            {
+                onTab (k.getModifiers().isShiftDown());
+                return true;
+            }
+            return juce::TextEditor::keyPressed (k);
+        }
+    };
+    std::unique_ptr<ValueEntryEditor> valueEditor;
+    int valueEditBand = -1;
+    int valueEditField = 0;   // 0 frequency, 1 gain, 2 Q
+    void openValueEditor (int band, int field);
+    bool commitValueEditor();
+    void closeValueEditor (bool commit);
+
+    // --- In-plugin shortcut help ---
+    bool showShortcutHelp = false;
+    juce::Rectangle<float> getHelpButtonRect() const;
+    void drawInteractionOverlays (juce::Graphics& g);
+    void drawHelpButton (juce::Graphics& g);
+    void drawModifierHint (juce::Graphics& g);
+    void drawShortcutSheet (juce::Graphics& g);
 
     // Hover preview
     bool showPreview = false;

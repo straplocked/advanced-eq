@@ -7,6 +7,7 @@
 #include "BottomControlStrip.h"
 #include "MidiLearnHelper.h"
 #include "../../utils/FrequencyUtils.h"
+#include "../../utils/Constants.h"
 
 BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     : processor (p)
@@ -97,6 +98,22 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     addChildComponent (dynRangeSlider);
     addChildComponent (dynAttackSlider);
     addChildComponent (dynReleaseSlider);
+
+    // Knob modifiers, matching the EQ graph: Cmd/Ctrl-click (or double-click)
+    // resets to the default, Shift-drag is fine adjustment, double-click
+    // anywhere else on the graph types values.
+    auto setupKnobModifiers = [] (juce::Slider& slider, double defaultValue)
+    {
+        slider.setDoubleClickReturnValue (true, defaultValue, juce::ModifierKeys::commandModifier);
+        slider.setVelocityModeParameters (0.15, 1, 0.0, true, juce::ModifierKeys::shiftModifier);
+    };
+    setupKnobModifiers (freqSlider, Constants::kDefaultFrequency);
+    setupKnobModifiers (gainSlider, Constants::kDefaultGain);
+    setupKnobModifiers (qSlider, Constants::kDefaultQ);
+    setupKnobModifiers (dynThreshSlider, -20.0);
+    setupKnobModifiers (dynRangeSlider, 0.0);
+    setupKnobModifiers (dynAttackSlider, 10.0);
+    setupKnobModifiers (dynReleaseSlider, 100.0);
 
     setupLabel (dynThreshLabel);
     setupLabel (dynRangeLabel);
@@ -532,7 +549,7 @@ void BottomControlStrip::paint (juce::Graphics& g)
         auto bandZone = getLocalBounds().withBottom ((int) sepY);
         g.setColour (ColourPalette::textDim());
         g.setFont (12.0f);
-        g.drawText ("Click to add band  |  Drag to adjust  |  Scroll for Q  |  Double-click to remove",
+        g.drawText ("Click to add band  |  Drag to adjust  |  Scroll for Q  |  Press ? on the graph for all shortcuts",
                      bandZone, juce::Justification::centred, false);
     }
     else

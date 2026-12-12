@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- EQ graph mouse/keyboard modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag axis lock, Shift fine adjust, wheel for Q (slope on cut filters), Cmd/Ctrl + wheel for gain, Alt/Opt + wheel for dynamic range, Cmd+Alt + wheel for reverse-linked gain/range, Cmd+Alt-click next shape, Alt+Shift-click next slope
+- Multi-band selection: Cmd/Ctrl-click, Shift-click range, rubber-band box, Cmd/Ctrl+A; drags, wheel and arrow keys act on the whole selection
+- Double-click a band dot to type frequency (Hz, kHz or note names like A4), gain and Q
+- Double-click or Cmd/Ctrl-click empty space for a new band (high-/low-pass at the edges; Alt/Opt for a dynamic band)
+- Arrow-key nudges, Delete removes selected bands, Esc deselects
+- In-plugin "?" cheat sheet and a live modifier hint line on the graph
+- Band strip knobs: Cmd/Ctrl-click resets to default, Shift-drag for fine adjust
+
+### Changed
+- Double-clicking a band dot now opens value entry instead of removing the band (remove with Delete/Backspace or the right-click menu)
+- With bands selected, a plain click on empty space deselects instead of adding a band (double-click or Cmd/Ctrl-click to add)
+- Graph drags now send host change gestures, so automation and host undo see one move per drag
+
 ### Changed
 - Open source release under GPL-3.0-or-later
 - Linear Phase and Natural Phase now honour per-band Left/Right/Mid/Side placement, dynamic EQ, spectral dynamics, character, band solo, and process (and delay) every surround channel
