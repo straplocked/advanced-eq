@@ -49,6 +49,17 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Analog mode** with proportional Q, soft saturation, channel crosstalk, and noise floor
 - **Studio rack gear visual design** with dark theme
 
+## Screenshots
+
+Captured headless from the real editor and processor (a synthetic drum loop over pink noise feeds the analyzer and meters). Regenerate with `tools/capture_screenshots.sh` after building the `AdvancedEQDocShotHost` target with `-DADVANCED_EQ_BUILD_TESTS=ON`.
+
+| | |
+|---|---|
+| ![Three bands](docs/images/overnight-eq-bands.png) | ![Dragging a band](docs/images/overnight-eq-drag.gif) |
+| A 24 dB/oct high-pass at 40 Hz, a +5 dB bell at 2.5 kHz and a +3 dB high shelf at 9 kHz, with the pre/post analyzer. | Dragging the bell's node: frequency and gain follow the mouse, the readout and band controls update live. |
+| ![Linear Phase](docs/images/overnight-eq-linear-phase-menu.png) | ![Dynamic band](docs/images/overnight-eq-dynamic-band.png) |
+| Processing mode set to Linear Phase. | A dynamic bell at 250 Hz (Dyn on, threshold -40 dB, range -9 dB). The curve shows the static setting; the display does not draw the dynamic gain. |
+
 ## Plugin Formats
 
 | Format     | macOS | Windows | Linux |

@@ -27,3 +27,13 @@ target_compile_definitions(AdvancedEQTests PRIVATE
 target_link_libraries(AdvancedEQTests PRIVATE AdvancedEQ)
 
 add_test(NAME AdvancedEQTests COMMAND AdvancedEQTests)
+
+# Documentation screenshot host: opens the real editor in a window and runs the
+# processor on a synthetic loop. Not a test; used by tools/capture_screenshots.sh.
+add_executable(AdvancedEQDocShotHost DocShotHost.cpp)
+target_include_directories(AdvancedEQDocShotHost PRIVATE
+    $<TARGET_PROPERTY:AdvancedEQ,INCLUDE_DIRECTORIES>)
+target_compile_definitions(AdvancedEQDocShotHost PRIVATE
+    $<TARGET_PROPERTY:AdvancedEQ,COMPILE_DEFINITIONS>)
+target_compile_features(AdvancedEQDocShotHost PRIVATE cxx_std_20)
+target_link_libraries(AdvancedEQDocShotHost PRIVATE AdvancedEQ)
