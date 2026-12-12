@@ -20,6 +20,9 @@ cmake --build build
 cmake -B build -DADVANCED_EQ_BUILD_TESTS=ON
 cmake --build build
 
+# Run tests (JUCE UnitTest runner; on headless Linux wrap in xvfb-run)
+ctest --test-dir build --output-on-failure   # or: build/tests/AdvancedEQTests
+
 # Linux dependencies (install first)
 sudo apt-get install libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxcomposite-dev
 ```
@@ -99,6 +102,14 @@ void prepare( double sampleRate, int samplesPerBlock );
 void reset();
 void process( juce::AudioBuffer<float>& buffer );
 ```
+
+## Tests
+
+`tests/` builds `AdvancedEQTests`, a JUCE UnitTest console app linked against the
+plugin's shared-code library. `FilterResponseTests.cpp` checks filter shapes against
+the analog prototypes / Pro-Q conventions; `ProcessorTests.cpp` drives the whole
+`AdvancedEQProcessor` (layouts, block sizes, phase modes, character, dynamics,
+spectral, state, A/B, solo). Every DSP fix should come with a test here.
 
 ## Code Style
 

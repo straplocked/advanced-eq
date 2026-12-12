@@ -114,14 +114,14 @@ The following table shows how the mix coefficients are set for each filter type.
 | Filter Type | m0 | m1 | m2 | Special g/k Modifications |
 |-------------|----|----|----|----|
 | **Bell** | 1 | k * (A^2 - 1) | 0 | k = 1/(Q*A); recompute a1, a2, a3 |
-| **Low Shelf** | 1 | k * (A - 1) | A^2 - 1 | k = 1/Q (standard) |
-| **High Shelf** | A^2 | k * (1-A) * A | 1 - A^2 | k = 1/Q (standard) |
+| **Low Shelf** | 1 | k * (A - 1) | A^2 - 1 | g = tan(pi*f/sr) / sqrt(A) (half gain at f); k = 1/Q |
+| **High Shelf** | A^2 | k * (1-A) * A | 1 - A^2 | g = tan(pi*f/sr) * sqrt(A) (half gain at f); k = 1/Q |
 | **High Pass** | 1 | -k | -1 | (standard g, k) |
 | **Low Pass** | 0 | 0 | 1 | (standard g, k) |
 | **Notch** | 1 | -k | 0 | (standard g, k) |
-| **Band Pass** | 0 | 1 | 0 | (standard g, k) |
-| **Tilt Shelf** | 1 | k * (A - 1) | A^2 - 1 | g = tan(pi*f/sr) / sqrt(A); k = 1/Q |
-| **Flat Tilt** | 1 | 0 | A^2 - 1 | Switches to first-order; g = tan(pi*f/sr) |
+| **Band Pass** | 0 | k | 0 | (standard g, k); 0 dB peak for any Q |
+| **Tilt Shelf** | A | k * (1 - A) | (1 - A^2) / A | g = tan(pi*f/sr) * sqrt(A); k = 1/Q (high shelf / A: -gain/2 .. +gain/2) |
+| **Flat Tilt** | - | - | - | Built by CascadedFilter from 8 first-order tilt sections (see below) |
 
 Where `A = 10^(gainDB / 40.0)` = square root of the linear gain.
 
@@ -131,8 +131,9 @@ Where `A = 10^(gainDB / 40.0)` = square root of the linear gain.
 |-------------|----|----|-----|
 | **Low Pass** | 0 | 1 | (standard g) |
 | **High Pass** | 1 | -1 | (standard g) |
-| **Low Shelf** | 1 | A^2 - 1 | g *= sqrt(A) |
-| **High Shelf** | A^2 | 1 - A^2 | g /= sqrt(A) |
+| **Low Shelf** | 1 | A^2 - 1 | g /= A (half gain at f) |
+| **High Shelf** | A^2 | 1 - A^2 | g *= A (half gain at f) |
+| **Tilt / Flat Tilt** | A | (1 - A^2) / A | g *= A (0 dB at f, -/+ gain/2 at the extremes) |
 | **Other types** | 1 | 0 | Pass-through |
 
 Note: `m1` is unused in first-order mode.
@@ -202,7 +203,7 @@ lastIsFirstOrder = isOdd
 
 For filter types other than HighPass and LowPass, cascading is handled differently:
 
-- **Bell, Notch, BandPass, TiltShelf, FlatTilt**: Always use a single section. The slope parameter is ignored. The user's Q value is passed directly.
+- **Bell, Notch, BandPass, TiltShelf**: Always use a single section. The slope parameter is ignored. The user's Q value is passed directly.
 
 - **LowShelf, HighShelf**: Use the slope-derived section count, but each section receives the user's Q value (not Butterworth Q). The gain is distributed evenly:
 
@@ -353,15 +354,15 @@ A deep null at the center frequency. The width of the null is controlled by Q. A
 
 ### Band Pass
 
-Passes a narrow band of frequencies around the center. The bandwidth is controlled by Q. Always uses a single section.
+Passes a narrow band of frequencies around the center at 0 dB peak gain. The bandwidth is controlled by Q. Always uses a single section.
 
 ### Tilt Shelf
 
-A combined low-shelf cut / high-shelf boost (or vice versa) that pivots around the center frequency. Produces a gradual tilt across the spectrum. Uses a modified `g` value (`g /= sqrt(A)`) for a different transition characteristic compared to standard shelves.
+A combined low-shelf cut / high-shelf boost (or vice versa) that pivots around the center frequency: -gain/2 at the low extreme, 0 dB at the pivot, +gain/2 at the high extreme (Pro-Q convention). Implemented as a high shelf of the full gain scaled by 1/A.
 
 ### Flat Tilt
 
-A gentle first-order broadband tilt across the entire spectrum. The response crosses 0 dB at the specified frequency. Forces first-order mode internally regardless of the slope parameter. Produces a constant 6 dB/oct slope.
+A near-constant dB/oct tilt across the spectrum, 0 dB at the specified frequency. Built from 8 first-order tilt sections spaced 1.25 octaves apart and centred on the pivot (each with gain/8), so the response runs from -gain/2 to +gain/2 over about +/-5 octaves, i.e. roughly gain/10 dB per octave. The slope parameter is ignored.
 
 ## Numerical Precision
 
