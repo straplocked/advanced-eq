@@ -107,8 +107,6 @@ private:
     bool dynamicEnabled = false;
     std::atomic<float> dynamicGainReduction { 0.0f };
 
-    static float saturate (float x);
-    static float aggressiveSaturate (float x);
 
     // Spectral dynamics
     bool spectralEnabled = false;

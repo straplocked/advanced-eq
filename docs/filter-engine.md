@@ -13,7 +13,7 @@ SVFFilter          -- Single 2nd-order (or 1st-order) TPT state variable filter 
 CascadedFilter     -- Chains up to 8 SVFFilter sections for higher-order slopes
     ^
     |
-EqBand             -- Owns two CascadedFilter instances (L/R), adds smoothing + saturation
+EqBand             -- Owns per-channel CascadedFilter instances, adds smoothing + dynamics
 ```
 
 **Source files**:
@@ -304,39 +304,26 @@ if (analogMode && params.type == FilterType::Bell)
 
 At maximum gain (+/-30 dB), the Q multiplier is 1.4x (Smooth/Vintage) or 1.7x (Aggressive).
 
-### Per-Band Saturation
+### Character Saturation
 
-Each band applies a waveshaper after filtering. The Vintage mode uses a moderate tanh saturator:
+A single saturation stage runs after all bands (`ProcessingChain::applyCharacter`),
+at the oversampled rate when oversampling is on, followed by a ~5 Hz one-pole DC
+blocker per channel:
 
-```cpp
-float saturate (float x)
-{
-    constexpr float drive = 1.2f;
-    constexpr float asymmetry = 0.05f;
-    constexpr float normFactor = 1.0f / 0.8336546f;  // 1/tanh(1.2)
-    float shaped = x + asymmetry * x * x;
-    return std::tanh (shaped * drive) * normFactor;
-}
-```
-
-The Aggressive mode uses a harder saturator with more drive and asymmetry:
-
-```cpp
-float aggressiveSaturate (float x)
-{
-    constexpr float drive = 2.5f;
-    constexpr float asymmetry = 0.12f;
-    constexpr float normFactor = 1.0f / 0.9866143f;  // 1/tanh(2.5)
-    float shaped = x + asymmetry * x * x;
-    return std::tanh (shaped * drive) * normFactor;
-}
-```
+| Mode | Shaper |
+|------|--------|
+| Smooth (1) | `x + 0.15 x^2` |
+| Vintage (2) | `tanh(1.2 (x + 0.05 x^2)) / 1.2` |
+| Aggressive (3) | `tanh(2.5 (x + 0.12 x^2)) / 2.5` |
 
 **Transfer function analysis:**
-- For small signals (|x| << 1): both saturators approximate unity gain (transparent)
-- For moderate signals: the `x^2` term introduces 2nd-order harmonics; `tanh` introduces odd-order harmonics
-- For large signals: `tanh` compresses toward +/-1, then normFactor scales back to approximately unity
-- Aggressive mode reaches compression earlier and with more harmonic content due to the higher drive and asymmetry
+- Small signals pass at unity gain (the shaper is divided by its drive, so its slope at 0 is 1)
+- The `x^2` terms add 2nd-order harmonics; the resulting DC is removed by the DC blocker
+- `tanh` compresses large signals: at 0 dBFS Vintage is about -3 dB and Aggressive about -8 dB
+
+History: earlier versions ran the shaper once per active band and normalised it by
+`1/tanh(drive)`, which gave +3.2 dB (Vintage) / +8 dB (Aggressive) of small-signal
+gain *per band* plus a DC offset.
 
 ## Filter Type Descriptions
 

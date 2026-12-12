@@ -252,6 +252,10 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
         }
     }
 
+    // Character saturation (Smooth / Vintage / Aggressive), once per chain
+    if (characterMode >= 1)
+        applyCharacter (buffer);
+
     // Crosstalk + noise floor (Vintage and Aggressive modes)
     if (characterMode >= 2 && isStereo)
     {
@@ -290,6 +294,48 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer)
             pinkState[0] = 0.99f * pinkState[0] + 0.01f * white;
             data[i] += pinkState[0] * noiseLevel;
         }
+    }
+}
+
+void ProcessingChain::applyCharacter (juce::AudioBuffer<float>& buffer)
+{
+    // Previously every active band re-saturated the whole signal with a
+    // waveshaper normalised to 0 dBFS, so the small-signal gain was +3.2 dB
+    // (Vintage) or +8 dB (Aggressive) *per active band* (+18 dB / +29 dB
+    // with six flat bands), and the even-order terms added DC.
+    // Now: one stage, unity small-signal gain, DC blocked.
+    const double rate = sampleRate * (double) (1 << currentOversamplingIndex);
+    const float dcCoeff = 1.0f - (float) (juce::MathConstants<double>::twoPi * 5.0 / rate);
+    const int numSamples = buffer.getNumSamples();
+    const int numCh = juce::jmin (buffer.getNumChannels(), EqBand::kMaxChannels);
+
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        float* data = buffer.getWritePointer (ch);
+        float x1 = dcX[(size_t) ch];
+        float y1 = dcY[(size_t) ch];
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float x = data[i];
+            float shaped;
+
+            if (characterMode == 1)       // Smooth: gentle 2nd harmonic
+                shaped = x + 0.15f * x * x;
+            else if (characterMode == 2)  // Vintage: soft asymmetric tanh
+                shaped = std::tanh (1.2f * (x + 0.05f * x * x)) * (1.0f / 1.2f);
+            else                          // Aggressive: harder asymmetric tanh
+                shaped = std::tanh (2.5f * (x + 0.12f * x * x)) * (1.0f / 2.5f);
+
+            // One-pole DC blocker (~5 Hz) removes the offset from even terms
+            const float y = shaped - x1 + dcCoeff * y1;
+            x1 = shaped;
+            y1 = y;
+            data[i] = y;
+        }
+
+        dcX[(size_t) ch] = x1;
+        dcY[(size_t) ch] = y1;
     }
 }
 
@@ -438,6 +484,8 @@ void ProcessingChain::setCharacterMode (int mode)
 
     characterMode = mode;
     analogMode = (mode >= 1); // Smooth, Vintage, Aggressive enable analog-style processing
+    dcX.fill (0.0f);
+    dcY.fill (0.0f);
 
     for (auto& band : bands)
         band.setCharacterMode (mode);

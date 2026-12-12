@@ -87,24 +87,6 @@ void EqBand::setSpectralDynamics (bool enabled, float threshold, float range, fl
         sp.setParameters (threshold, range, ratio);
 }
 
-float EqBand::saturate (float x)
-{
-    constexpr float drive = 1.2f;
-    constexpr float asymmetry = 0.05f;
-    constexpr float normFactor = 1.0f / 0.8336546f; // 1/tanh(1.2)
-    float shaped = x + asymmetry * x * x;
-    return std::tanh (shaped * drive) * normFactor;
-}
-
-float EqBand::aggressiveSaturate (float x)
-{
-    constexpr float drive = 2.5f;
-    constexpr float asymmetry = 0.12f;
-    constexpr float normFactor = 1.0f / 0.9866143f; // 1/tanh(2.5)
-    float shaped = x + asymmetry * x * x;
-    return std::tanh (shaped * drive) * normFactor;
-}
-
 void EqBand::updateParameters (const BandParameters& params)
 {
     // Reset filters when stereo placement changes to prevent clicks from stale state
@@ -187,7 +169,7 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
             float q = smoothedQ.getNextValue();
 
             if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + 0.4f * std::abs (gain) / 30.0f);
+                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
 
             // Dynamic gain modulation
             if (dynamicEnabled)
@@ -227,29 +209,6 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
             filters[ch].process (buffer.getWritePointer (ch), numSamples);
     }
 
-    // Per-band saturation: Smooth=even-harmonic, Vintage=tanh, Aggressive=hard tanh
-    if (characterMode >= 1)
-    {
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        {
-            float* data = buffer.getWritePointer (ch);
-            if (characterMode == 1) // Smooth
-            {
-                for (int i = 0; i < numSamples; ++i)
-                    data[i] = data[i] + 0.15f * data[i] * data[i];
-            }
-            else if (characterMode == 2) // Vintage
-            {
-                for (int i = 0; i < numSamples; ++i)
-                    data[i] = saturate (data[i]);
-            }
-            else // Aggressive
-            {
-                for (int i = 0; i < numSamples; ++i)
-                    data[i] = aggressiveSaturate (data[i]);
-            }
-        }
-    }
 }
 
 void EqBand::processSingleChannel (float* channelData, int numSamples)
@@ -268,7 +227,7 @@ void EqBand::processSingleChannel (float* channelData, int numSamples)
             float q = smoothedQ.getNextValue();
 
             if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + 0.4f * std::abs (gain) / 30.0f);
+                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
 
             if (dynamicEnabled)
             {
@@ -292,25 +251,6 @@ void EqBand::processSingleChannel (float* channelData, int numSamples)
         filterL.process (channelData, numSamples);
     }
 
-    // Per-band saturation: Smooth=even-harmonic, Vintage=tanh, Aggressive=hard tanh
-    if (characterMode >= 1)
-    {
-        if (characterMode == 1)
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = channelData[i] + 0.15f * channelData[i] * channelData[i];
-        }
-        else if (characterMode == 2)
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = saturate (channelData[i]);
-        }
-        else
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = aggressiveSaturate (channelData[i]);
-        }
-    }
 }
 
 void EqBand::processChannel (float* channelData, int numSamples, int channelIndex)
@@ -334,7 +274,7 @@ void EqBand::processChannel (float* channelData, int numSamples, int channelInde
             float q = smoothedQ.getNextValue();
 
             if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + 0.4f * std::abs (gain) / 30.0f);
+                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
 
             if (dynamicEnabled)
             {
@@ -357,24 +297,6 @@ void EqBand::processChannel (float* channelData, int numSamples, int channelInde
         filter.process (channelData, numSamples);
     }
 
-    if (characterMode >= 1)
-    {
-        if (characterMode == 1)
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = channelData[i] + 0.15f * channelData[i] * channelData[i];
-        }
-        else if (characterMode == 2)
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = saturate (channelData[i]);
-        }
-        else
-        {
-            for (int i = 0; i < numSamples; ++i)
-                channelData[i] = aggressiveSaturate (channelData[i]);
-        }
-    }
 }
 
 void EqBand::computeMagnitudeResponse (const double* frequencies, double* magnitudes,

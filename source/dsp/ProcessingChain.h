@@ -242,6 +242,10 @@ private:
     juce::Random noiseRng;
     float pinkState[2] = { 0.0f, 0.0f };
 
+    // Character saturation DC blocker state (one per channel)
+    std::array<float, EqBand::kMaxChannels> dcX {};
+    std::array<float, EqBand::kMaxChannels> dcY {};
+
     // Band solo
     int soloBandIndex = -1;
     CascadedFilter soloFilterL;
