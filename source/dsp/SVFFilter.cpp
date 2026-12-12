@@ -110,6 +110,7 @@ void SVFFilter::updateCoefficients()
     }
 
     // --- Second-order (standard SVF) mode ---
+    hasProto = false;
     g = std::tan (kPi * frequency / currentSampleRate);
     k = 1.0 / q;
 
@@ -121,6 +122,8 @@ void SVFFilter::updateCoefficients()
     // Set mix coefficients for each filter type
     // Output = m0*v0 + m1*v1 + m2*v2
     // where v0=input, v1=bandpass, v2=lowpass
+    const double wUser = 2.0 * kPi * frequency / currentSampleRate;
+
     switch (type)
     {
         case FilterType::Bell:
@@ -131,6 +134,8 @@ void SVFFilter::updateCoefficients()
             m0 = 1.0;
             m1 = k * (A * A - 1.0);
             m2 = 0.0;
+            // Analog: (s^2 + k A^2 s + 1) / (s^2 + k s + 1) at the centre
+            applyMatchedDesign (1.0, k * A * A, 1.0, k, wUser, wUser, true);
             break;
 
         case FilterType::LowShelf:
@@ -143,6 +148,8 @@ void SVFFilter::updateCoefficients()
             m0 = 1.0;
             m1 = k * (A - 1.0);
             m2 = (A * A - 1.0);
+            // Analog: (s^2 + k A s + A^2) / (s^2 + k s + 1), poles at w/sqrt(A)
+            applyMatchedDesign (A * A, k * A, 1.0, k, wUser / std::sqrt (A), wUser);
             break;
 
         case FilterType::HighShelf:
@@ -155,6 +162,8 @@ void SVFFilter::updateCoefficients()
             m0 = A * A;
             m1 = k * (1.0 - A) * A;
             m2 = (1.0 - A * A);
+            // Analog: (A^2 s^2 + k A s + 1) / (s^2 + k s + 1), poles at w*sqrt(A)
+            applyMatchedDesign (1.0, k * A, A * A, k, wUser * std::sqrt (A), wUser);
             break;
 
         case FilterType::HighPass:
@@ -198,6 +207,9 @@ void SVFFilter::updateCoefficients()
             m0 = A;
             m1 = k * (1.0 - A);
             m2 = (1.0 - A * A) / A;
+            // Analog: (A s^2 + k s + 1/A) / (s^2 + k s + 1), poles at w*sqrt(A)
+            if (type == FilterType::TiltShelf)
+                applyMatchedDesign (1.0 / A, k, A, k, wUser * std::sqrt (A), wUser);
             break;
         }
 
@@ -212,6 +224,153 @@ void SVFFilter::updateCoefficients()
             break;
         }
     }
+}
+
+bool SVFFilter::applyMatchedDesign (double n0, double n1, double n2, double kk, double wp, double wm, bool peak)
+{
+    protoN0 = n0; protoN1 = n1; protoN2 = n2; protoK = kk; protoWp = wp;
+    hasProto = true;
+
+    if (! (wp > 0.0) || ! (kk > 0.0) || ! (n0 > 0.0) || ! (n2 > 0.0) || wm <= 0.0 || wm >= kPi)
+        return false;
+
+    // The exact pole mapping needs the poles below Nyquist. If the zeros sit
+    // lower than the poles (e.g. a high-shelf boost, whose poles are at
+    // f*sqrt(A)), design the inverse response, whose poles are the zeros,
+    // and invert the digital result.
+    // Likewise for a bell cut, whose zeros are sharper than its poles:
+    // design the (boost) inverse so the sharp pair is the exactly mapped one.
+    const double zeroFreq = wp * std::sqrt (n0 / n2);
+    const bool invert = zeroFreq < wp * (1.0 - 1.0e-12)
+                        || (std::abs (zeroFreq - wp) <= wp * 1.0e-12 && n1 / std::sqrt (n0 * n2) < kk);
+    double pn0 = n0, pn1 = n1, pn2 = n2, pk = kk, pwp = wp;
+    if (invert)
+    {
+        // 1/H = (s^2 + k s + 1) / (n2 s^2 + n1 s + n0); renormalise to the
+        // new pole frequency wz = wp * sqrt(n0/n2): s = s' * sqrt(n0/n2)
+        const double r = std::sqrt (n0 / n2);
+        const double newK = (n1 / n2) / r;                   // denominator s' term
+        pn2 = 1.0 / n0 * r * r;                              // (r^2 s'^2) / n0
+        pn1 = kk * r / n0;
+        pn0 = 1.0 / n0;
+        pk = newK;
+        pwp = zeroFreq;
+        // denominator after dividing by n0: (n2 r^2/n0) s'^2 + (n1 r/n0) s' + 1
+        // = s'^2 + newK s' + 1 since n2 r^2 = n0 and n1 r / n0 = n1/(n2 r).
+    }
+
+    if (pwp >= kPi * 0.995)
+        return false;
+
+    // Analog magnitude squared of the (possibly inverted) prototype at w
+    auto analogMag2 = [&] (double w)
+    {
+        const double x = w / pwp;
+        const double nr = pn0 - pn2 * x * x, ni = pn1 * x;
+        const double dr = 1.0 - x * x, di = pk * x;
+        return (nr * nr + ni * ni) / std::max (dr * dr + di * di, 1.0e-300);
+    };
+
+    // Poles: exact mapping z = exp(s T) of the analog poles
+    const double zeta = 0.5 * pk;
+    double da1;
+    if (zeta <= 1.0)
+        da1 = -2.0 * std::exp (-zeta * pwp) * std::cos (std::sqrt (1.0 - zeta * zeta) * pwp);
+    else
+        da1 = -2.0 * std::exp (-zeta * pwp) * std::cosh (std::sqrt (zeta * zeta - 1.0) * pwp);
+    const double da2 = std::exp (-2.0 * zeta * pwp);
+
+    // |D|^2 = A0 phi0 + A1 phi1 + A2 phi2, phi1 = sin^2(w/2), phi0 = 1-phi1, phi2 = 4 phi0 phi1
+    const double A0 = (1.0 + da1 + da2) * (1.0 + da1 + da2);
+    const double A1 = (1.0 - da1 + da2) * (1.0 - da1 + da2);
+    const double A2 = -4.0 * da2;
+    const double s = std::sin (0.5 * wm);
+    const double p1 = s * s, p0 = 1.0 - p1, p2 = 4.0 * p0 * p1;
+    const double Dm = A0 * p0 + A1 * p1 + A2 * p2;
+
+    const double B0 = analogMag2 (0.0) * A0;
+    double B1, B2;
+    if (peak)
+    {
+        // value and zero slope (in phi) at wm, plus DC
+        const double Hm = analogMag2 (wm);
+        const double dD = -A0 + A1 + 4.0 * A2 * (1.0 - 2.0 * p1);
+        B2 = (Hm * Dm - B0 - p1 * Hm * dD) / (4.0 * p1 * p1);
+        B1 = Hm * dD + B0 - 4.0 * B2 * (1.0 - 2.0 * p1);
+        if (B1 < 0.0)
+            return false;
+    }
+    else
+    {
+        B1 = analogMag2 (kPi) * A1;
+        B2 = (analogMag2 (wm) * Dm - B0 * p0 - B1 * p1) / p2;
+    }
+
+    const double sb0 = std::sqrt (B0), sb1 = std::sqrt (B1);
+    const double W = 0.5 * (sb0 + sb1);
+    const double disc = W * W + B2;
+    if (disc < 0.0)
+        return false;
+
+    double nb0 = 0.5 * (W + std::sqrt (disc));
+    double nb1 = 0.5 * (sb0 - sb1);
+    double nb2 = W - nb0;
+    double ba1 = da1, ba2 = da2;
+
+    if (invert)
+    {
+        // H = 1 / G: numerator (1, da1, da2), denominator (nb0, nb1, nb2)
+        if (nb0 <= 0.0)
+            return false;
+        const double c0 = 1.0 / nb0;
+        ba1 = nb1 * c0;
+        ba2 = nb2 * c0;
+        nb0 = c0;
+        nb1 = da1 * c0;
+        nb2 = da2 * c0;
+    }
+
+    // Stability of the final denominator
+    if (! (std::abs (ba2) < 1.0 && std::abs (ba1) < 1.0 + ba2))
+        return false;
+
+    // Biquad -> TPT SVF: the SVF is the bilinear image of an analog SVF, so
+    // any stable biquad maps to some (g, k) with mix gains m0..m2:
+    //   g^2 = (1+a1+a2)/(1-a1+a2),  g k = 2(1-a2)/(1-a1+a2)
+    const double den = 1.0 - ba1 + ba2;
+    const double newG = std::sqrt ((1.0 + ba1 + ba2) / den);
+    const double newK = 2.0 * (1.0 - ba2) / den / newG;
+    const double a0u = 1.0 + newG * (newG + newK);    // unnormalised a0
+
+    const double newM0 = a0u * (nb0 - nb1 + nb2) / 4.0;
+    const double newM2 = a0u * (nb0 + nb1 + nb2) / (4.0 * newG * newG) - newM0;
+    const double newM1 = (a0u * (nb0 - nb2) - 2.0 * newG * newK * newM0) / (2.0 * newG);
+
+    if (! (std::isfinite (newG) && std::isfinite (newK) && std::isfinite (newM0)
+           && std::isfinite (newM1) && std::isfinite (newM2)))
+        return false;
+
+    g = newG;
+    k = newK;
+    a1 = 1.0 / (1.0 + g * (g + k));
+    a2 = g * a1;
+    a3 = g * a2;
+    m0 = newM0;
+    m1 = newM1;
+    m2 = newM2;
+    return true;
+}
+
+double SVFFilter::getAnalogMagnitudeDb (double freq) const
+{
+    if (! hasProto || isFirstOrder)
+        return getMagnitudeAtFrequency (freq);
+
+    const double x = (2.0 * kPi * freq / currentSampleRate) / protoWp;
+    const double nr = protoN0 - protoN2 * x * x, ni = protoN1 * x;
+    const double dr = 1.0 - x * x, di = protoK * x;
+    const double mag2 = (nr * nr + ni * ni) / std::max (dr * dr + di * di, 1.0e-300);
+    return 10.0 * std::log10 (std::max (mag2, 1.0e-30));
 }
 
 float SVFFilter::processSample (float input)

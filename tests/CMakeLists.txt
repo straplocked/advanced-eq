@@ -10,6 +10,7 @@ add_executable(AdvancedEQTests
     FilterResponseTests.cpp
     ProcessorTests.cpp
     PhaseModeTests.cpp
+    DecrampTests.cpp
 )
 
 target_compile_features(AdvancedEQTests PRIVATE cxx_std_20)

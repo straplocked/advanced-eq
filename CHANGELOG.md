@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Open source release under GPL-3.0-or-later
 - Linear Phase and Natural Phase now honour per-band Left/Right/Mid/Side placement, dynamic EQ, spectral dynamics, character, band solo, and process (and delay) every surround channel
 - Per-band dynamic EQ sidechain source "External" now keys the band from the sidechain bus (was a no-op parameter)
+- Zero latency bells and shelves now follow the analog curve up to 20 kHz (matched-magnitude "decramped" design instead of the bilinear transform); worst error vs analog below 1 dB at 44.1 kHz, was up to 14 dB
 
 ## [0.1.0] - 2026-02-12
 

@@ -42,6 +42,37 @@ g = tan(pi * frequency / sampleRate)
 
 This performs the bilinear transform's frequency warping, mapping the analog cutoff frequency to its discrete-time equivalent. At low frequencies, `g` approaches `pi * frequency / sampleRate` (i.e., minimal warping). At high frequencies approaching Nyquist, `g` approaches infinity, naturally limiting the filter's response.
 
+### Decramping (analog-matched bells and shelves)
+
+The bilinear transform squeezes the whole analog frequency axis into
+0..Nyquist, so bells and shelves above a few kHz come out narrower (and
+shelves lose part of their gain) compared with the analog curve: up to
+8-14 dB of error below 20 kHz at 44.1/48 kHz for high bells and shelves.
+
+For second-order Bell, Low Shelf, High Shelf and Tilt Shelf sections,
+`SVFFilter::applyMatchedDesign()` replaces the bilinear coefficients with a
+magnitude-matched design (after Vicanek, *Matched Second Order Digital
+Filters*, 2016):
+
+- poles: exact mapping `z = exp(s T)` of the analog poles;
+- numerator: chosen so `|H|^2` equals the analog `|H|^2` at DC, at the set
+  frequency and at Nyquist (shelves), or at DC plus value **and zero slope**
+  at the centre (bells, so the extremum stays exactly at the set frequency
+  and gain);
+- when the zeros are lower or sharper than the poles (high-shelf boosts,
+  low-shelf cuts, bell cuts) the inverse response is designed and inverted,
+  so the exactly-mapped pair is always below the set frequency;
+- the resulting biquad is converted back to TPT SVF form
+  (`g^2 = (1+a1+a2)/(1-a1+a2)`, `g k = 2(1-a2)/(1-a1+a2)`, mix gains from the
+  numerator), so modulation keeps the SVF's good behaviour.
+
+No parameter: it only improves accuracy. Worst error vs the analog
+prototype from 20 Hz to 20 kHz is below 1 dB at 44.1 kHz (bilinear: up to
+14 dB), see `tests/DecrampTests.cpp`. Cuts, band pass, notch and all-pass
+keep the bilinear design. If a matched design is not realisable the
+section keeps its bilinear coefficients (no such case in a sweep of
+10 Hz-0.49 fs, Q 0.1-30, +/-30 dB at 44.1/48/96 kHz).
+
 ### Damping Coefficient: k
 
 For second-order sections:

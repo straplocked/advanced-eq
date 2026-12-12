@@ -165,8 +165,31 @@ public:
      */
     bool getIsFirstOrder() const { return isFirstOrder; }
 
+    /** Analog-prototype magnitude (dB) of the current second-order section
+        at `freq`, i.e. what the filter would do without bilinear cramping.
+        For tests. */
+    double getAnalogMagnitudeDb (double freq) const;
+
 private:
     void updateCoefficients();
+
+    /** Replaces the bilinear (cramped) coefficients of a second-order
+        section with a magnitude-matched design ("decramping"): poles mapped
+        exactly from the analog prototype, numerator chosen so |H| equals the
+        analog |H| at DC, at `matchFreqRad` and at Nyquist (after Vicanek,
+        "Matched Second Order Digital Filters", 2016). The analog prototype is
+        H(s) = (n2 s^2 + n1 s + n0) / (s^2 + kk s + 1), s normalised to the
+        pole frequency `wp` (rad/sample). With `peak`, the third constraint
+        is instead a zero slope at `matchFreqRad` (the bell's extremum stays
+        exactly at the set frequency with the set gain; Nyquist follows).
+        Returns false (coefficients untouched) if the design is not
+        realisable. */
+    bool applyMatchedDesign (double n0, double n1, double n2, double kk, double wp, double matchFreqRad,
+                             bool peak = false);
+
+    // Analog prototype of the current second-order section (for tests/UI)
+    double protoN0 = 1.0, protoN1 = 0.0, protoN2 = 1.0, protoK = 1.0, protoWp = 0.1;
+    bool hasProto = false;
 
     // SVF state variables (integrator states)
     double ic1eq = 0.0;
