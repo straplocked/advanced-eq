@@ -11,7 +11,7 @@
 #pragma once
 
 #include <juce_dsp/juce_dsp.h>
-#include "TripleBuffer.h"
+#include <pfs_core/pfs_core.h>
 #include "../utils/Constants.h"
 #include <vector>
 #include <memory>
@@ -30,8 +30,8 @@ public:
     /** Set the FFT resolution. 0=Low(1024), 1=Normal(2048), 2=High(4096), 3=Max(8192). */
     void setResolution (int resolutionIndex);
 
-    TripleBuffer<float>& getMagnitudeBuffer() { return magnitudeBuffer; }
-    const TripleBuffer<float>& getMagnitudeBuffer() const { return magnitudeBuffer; }
+    pfs::TripleBuffer<float>& getMagnitudeBuffer() { return magnitudeBuffer; }
+    const pfs::TripleBuffer<float>& getMagnitudeBuffer() const { return magnitudeBuffer; }
 
     int getNumBins() const { return getCurrentFFTSize() / 2 + 1; }
     double getSampleRate() const { return currentSampleRate; }
@@ -70,7 +70,7 @@ private:
     std::vector<float> fftData;
 
     // Output magnitudes in dB per bin
-    TripleBuffer<float> magnitudeBuffer;
+    pfs::TripleBuffer<float> magnitudeBuffer;
 
     double currentSampleRate = 44100.0;
 

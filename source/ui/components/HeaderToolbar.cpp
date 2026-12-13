@@ -11,7 +11,7 @@
 
 #include "HeaderToolbar.h"
 #include "MidiLearnHelper.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     : processor (p),
@@ -99,7 +99,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     outputWidthLabel.setText ("Width", juce::dontSendNotification);
     outputWidthLabel.setJustificationType (juce::Justification::centred);
-    outputWidthLabel.setFont (Fonts::getBody (11.0f));
+    outputWidthLabel.setFont (pfs::Fonts::getBody (11.0f));
     outputWidthLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
     addAndMakeVisible (outputWidthLabel);
 
@@ -111,7 +111,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     outputGainLabel.setText ("Out", juce::dontSendNotification);
     outputGainLabel.setJustificationType (juce::Justification::centred);
-    outputGainLabel.setFont (Fonts::getBody (11.0f));
+    outputGainLabel.setFont (pfs::Fonts::getBody (11.0f));
     outputGainLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
     addAndMakeVisible (outputGainLabel);
 
@@ -155,7 +155,7 @@ void HeaderToolbar::paint (juce::Graphics& g)
     g.drawLine (0.0f, bottomY - 0.5f, bounds.getRight(), bottomY - 0.5f, 1.0f);
 
     // Title with drop shadow (Audiowide branding font)
-    g.setFont (Fonts::getTitle (17.5f));
+    g.setFont (pfs::Fonts::getTitle (17.5f));
     g.setColour (juce::Colour (0x40000000));
     g.drawText ("ADVANCED EQ", 13, 1, 155, getHeight(), juce::Justification::centredLeft, true);
     g.setColour (ColourPalette::textBright());
@@ -188,15 +188,17 @@ void HeaderToolbar::resized()
     bounds.removeFromLeft (8);
 
     // --- Right side: output knobs, fullscreen ---
-    auto widthArea = bounds.removeFromRight (40);
-    auto widthKnob = widthArea.removeFromTop (widthArea.getHeight() - 2);
-    outputWidthSlider.setBounds (widthKnob.withSizeKeepingCentre (28, 28));
-    outputWidthLabel.setBounds (widthArea);
+    // Knob names sit to the left of each knob: the header is too short for a
+    // label underneath (it used to get a 2 px tall box and was invisible).
+    auto widthArea = bounds.removeFromRight (70);
+    outputWidthSlider.setBounds (widthArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
+    outputWidthLabel.setJustificationType (juce::Justification::centredRight);
+    outputWidthLabel.setBounds (widthArea.withSizeKeepingCentre (widthArea.getWidth(), 16));
 
-    auto outArea = bounds.removeFromRight (40);
-    auto outKnob = outArea.removeFromTop (outArea.getHeight() - 2);
-    outputGainSlider.setBounds (outKnob.withSizeKeepingCentre (28, 28));
-    outputGainLabel.setBounds (outArea);
+    auto outArea = bounds.removeFromRight (60);
+    outputGainSlider.setBounds (outArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
+    outputGainLabel.setJustificationType (juce::Justification::centredRight);
+    outputGainLabel.setBounds (outArea.withSizeKeepingCentre (outArea.getWidth(), 16));
 
     bounds.removeFromRight (4);
 

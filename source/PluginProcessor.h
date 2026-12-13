@@ -52,6 +52,12 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     ProcessingChain& getProcessingChain() { return processingChain; }
+    /** Editor lifetime hooks. The spectrum analyzer FFTs only run while at
+        least one editor is open, so closed instances cost no analyzer CPU. */
+    void editorOpened() noexcept { openEditorCount.fetch_add (1, std::memory_order_relaxed); }
+    void editorClosed() noexcept { openEditorCount.fetch_sub (1, std::memory_order_relaxed); }
+    bool isEditorOpen() const noexcept { return openEditorCount.load (std::memory_order_relaxed) > 0; }
+
     FFTProcessor& getFFTProcessorPre()  { return fftProcessorPre; }
     FFTProcessor& getFFTProcessorPost() { return fftProcessorPost; }
     PresetManager& getPresetManager()   { return presetManager; }
@@ -101,6 +107,7 @@ private:
     std::array<BandParameterAttachment, Constants::kMaxBands> bandAttachments;
 
     // Spectrum analyzer FFT engines (pre and post EQ)
+    std::atomic<int> openEditorCount { 0 };
     FFTProcessor fftProcessorPre;
     FFTProcessor fftProcessorPost;
 
