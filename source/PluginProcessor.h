@@ -18,7 +18,6 @@
 #include "parameters/BandParameterAttachment.h"
 #include "presets/PresetManager.h"
 #include "midi/MidiLearnManager.h"
-#include "ipc/InstanceRegistry.h"
 #include "utils/Constants.h"
 
 class AdvancedEQProcessor : public juce::AudioProcessor,
@@ -51,6 +50,7 @@ public:
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+    void updateTrackProperties (const TrackProperties& properties) override { trackLink.setTrackProperties (properties); }
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     ProcessingChain& getProcessingChain() { return processingChain; }
@@ -65,7 +65,17 @@ public:
     PresetManager& getPresetManager()   { return presetManager; }
     juce::UndoManager& getUndoManager() { return undoManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
-    InstanceRegistry& getInstanceRegistry() { return instanceRegistry; }
+    pfs::TrackLink& getTrackLink() { return trackLink; }
+
+    /** Adds a bell cut in a free band. Returns the band, or -1 if all are used. */
+    int addCut (const pfs::link::CutRequest& cut);
+
+    /** Adds a band that only cuts while the sidechain input is loud there.
+     *  keyLevelDb: how loud the sidechain normally is in that range. */
+    int addDuck (const pfs::link::CutRequest& cut, float keyLevelDb);
+
+    /** Tells the host that something outside the parameters needs saving. */
+    void sessionStateChanged() { updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
 
     // Band solo / audition (-1 = off). Transient: not saved with the session.
     void setSoloBand (int bandIndex) { soloBand.store (bandIndex); }
@@ -87,6 +97,8 @@ private:
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void pushBandParameters();
+    void setBandParameter (int band, const char* suffix, float value);
+    int addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra);
 
     /** Hands all parameters to the DSP (lock-free atomic reads). A change of
         phase mode, oversampling or delay waits for a short fade-out. */
@@ -110,7 +122,7 @@ private:
     juce::ValueTree stateSlotB;
     bool currentSlotIsA = true;
     MidiLearnManager midiLearnManager;
-    InstanceRegistry instanceRegistry;
+    pfs::TrackLink trackLink { pfs::link::PluginKind::eq };
     ProcessingChain processingChain;
     pfs::HostBypass hostBypass;
     std::array<BandParameterAttachment, Constants::kMaxBands> bandAttachments;

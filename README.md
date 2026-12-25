@@ -38,7 +38,7 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **A/B comparison** with state snapshot toggle and copy
 - **Band solo** monitor mode for isolating individual band contributions
 - **MIDI Learn** -- map any CC to any parameter with learn mode
-- **Inter-instance collision detection** -- highlights overlapping bands between plugin instances
+- **Track clashes** -- the Clashes button lists where this track and others with an Advanced plugin (EQ, Multiband, Compressor or Limiter) mask each other, marks it in red on the graph, and offers a cut on either track or a sidechain ducking band. Each track can be given a priority. Works while the song plays; it never changes the sound by itself
 - **57 factory presets** across Instruments, Bus, and Mastering categories, plus user preset save/load
 
 ### UI
@@ -61,6 +61,8 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | Processing mode set to Linear Phase. | A dynamic bell at 250 Hz (Dyn on, threshold -40 dB, range -9 dB). The curve shows the static setting; the display does not draw the dynamic gain. |
 | ![Modifiers](docs/images/eq-modifiers-wheel-drag.gif) | ![Cheat sheet](docs/images/eq-modifiers-cheat-sheet.png) |
 | Wheel for Q, Ctrl/Cmd + wheel for gain, Alt/Opt-drag locked to frequency, Ctrl/Cmd-drag for Q, Shift-drag for fine moves (`tools/capture_modifiers.sh`). | The in-plugin mouse and keyboard cheat sheet (`?`). |
+| ![Track clashes](docs/images/eq-track-clashes.png) | |
+| Track clashes: four tracks play, the purple line is the loudest of the others, red is where they mask each other (`tools/capture_clashes.sh`). | |
 
 ## Plugin Formats
 
@@ -224,8 +226,6 @@ advanced-eq/
 │   │   └── PresetData           # Preset data structures
 │   ├── midi/                    # MIDI integration
 │   │   └── MidiLearnManager     # CC-to-parameter mapping with learn mode
-│   ├── ipc/                     # Inter-process communication
-│   │   └── InstanceRegistry     # Cross-instance collision detection
 │   ├── ui/                      # User interface
 │   │   ├── components/
 │   │   │   ├── EqCurveDisplay   # Interactive EQ curve + spectrum grab

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- Track clashes: a panel and red marks on the graph show where this track and others with an Advanced plugin mask each other. One click adds a cut on this track or on the other one, or a ducking band keyed from the sidechain. Tracks can be lead, support, background or ignored
 - EQ graph mouse/keyboard modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag axis lock, Shift fine adjust, wheel for Q (slope on cut filters), Cmd/Ctrl + wheel for gain, Alt/Opt + wheel for dynamic range, Cmd+Alt + wheel for reverse-linked gain/range, Cmd+Alt-click next shape, Alt+Shift-click next slope
 - Multi-band selection: Cmd/Ctrl-click, Shift-click range, rubber-band box, Cmd/Ctrl+A; drags, wheel and arrow keys act on the whole selection
 - Double-click a band dot to type frequency (Hz, kHz or note names like A4), gain and Q
@@ -25,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Linear Phase and Natural Phase now honour per-band Left/Right/Mid/Side placement, dynamic EQ, spectral dynamics, character, band solo, and process (and delay) every surround channel
 - Per-band dynamic EQ sidechain source "External" now keys the band from the sidechain bus (was a no-op parameter)
 - Zero latency bells and shelves now follow the analog curve up to 20 kHz (matched-magnitude "decramped" design instead of the bilinear transform); worst error vs analog below 1 dB at 44.1 kHz, was up to 14 dB
+
+### Removed
+- The unused "instances" panel and its shared file, which compared band settings instead of sound
 
 ## [0.1.0] - 2026-02-12
 

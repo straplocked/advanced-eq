@@ -37,12 +37,13 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     : AudioProcessorEditor (&p),
       processorRef (p),
       headerToolbar (p),
-      curveDisplay (p),
+      clashMonitor (p.getTrackLink()),
+      curveDisplay (p, clashMonitor),
       controlStrip (p),
       levelMeter (p),
       matchPanel (p),
       presetBrowser (p.getPresetManager()),
-      instanceList (p.getInstanceRegistry()),
+      clashPanel (p.getTrackLink(), clashMonitor, ColourPalette::clashColours()),
       midiMappingsPanel (p.getMidiLearnManager())
 {
     processorRef.editorOpened();
@@ -95,8 +96,24 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     // Preset browser panel (initially hidden)
     addChildComponent (presetBrowser);
 
-    // Instance list panel (initially hidden)
-    addChildComponent (instanceList);
+    // Track clash panel (initially hidden)
+    addChildComponent (clashPanel);
+    curveDisplay.getSelectedClash = [this] { return clashPanel.getSelected(); };
+    controlStrip.onClashClicked = [this] { showClashPanel (! clashPanel.isVisible()); };
+    clashPanel.onClose = [this] { showClashPanel (false); };
+    clashPanel.onStateChanged = [this] { processorRef.sessionStateChanged(); };
+    clashPanel.onOwnCut = [this] (const pfs::link::CutRequest& cut)
+    {
+        const int band = processorRef.addCut (cut);
+        curveDisplay.selectBand (band);
+        return band >= 0;
+    };
+    clashPanel.onDuck = [this] (const pfs::link::CutRequest& cut, float otherLevelDb)
+    {
+        const int band = processorRef.addDuck (cut, otherLevelDb);
+        curveDisplay.selectBand (band);
+        return band >= 0;
+    };
 
     // MIDI mappings panel (initially hidden)
     addChildComponent (midiMappingsPanel);
@@ -200,6 +217,10 @@ void AdvancedEQEditor::resized()
     // Level meter on the right edge
     levelMeter.setBounds (bounds.removeFromRight (20));
 
+    // The clash panel takes its own space: the graph next to it stays whole
+    if (clashPanel.isVisible())
+        clashPanel.setBounds (bounds.removeFromRight (pfs::ClashPanel::kWidth));
+
     curveDisplay.setBounds (bounds);
 
     // Match panel overlay (centered on curve display)
@@ -216,11 +237,6 @@ void AdvancedEQEditor::resized()
                               curveBoundsForBrowser.getY(),
                               350, curveBoundsForBrowser.getHeight());
 
-    // Instance list panel (left overlay on curve display)
-    instanceList.setBounds (curveBoundsForBrowser.getX(),
-                             curveBoundsForBrowser.getY(),
-                             350, curveBoundsForBrowser.getHeight());
-
     // MIDI mappings panel (left overlay on curve display)
     midiMappingsPanel.setBounds (curveBoundsForBrowser.getX(),
                                   curveBoundsForBrowser.getY(),
@@ -229,6 +245,16 @@ void AdvancedEQEditor::resized()
     // Help overlay covers entire editor, always on top
     helpOverlay.setBounds (getLocalBounds());
     helpOverlay.toFront (false);
+}
+
+void AdvancedEQEditor::showClashPanel (bool show)
+{
+    // Opening it also shows the other tracks on the graph
+    if (show && ! clashPanel.isVisible())
+        processorRef.getTrackLink().setShownOnGraph (true);
+    clashPanel.setVisible (show);
+    controlStrip.setClashPanelOpen (show);
+    resized();
 }
 
 bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)

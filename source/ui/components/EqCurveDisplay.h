@@ -57,8 +57,9 @@ class EqCurveDisplay : public juce::Component,
 public:
     /** @brief Constructs the curve display, referencing the processor for parameter and DSP access.
      *  @param processor The audio processor that owns the APVTS and processing chain.
+     *  @param clashMonitor The other tracks, drawn behind the curves when switched on.
      */
-    explicit EqCurveDisplay (AdvancedEQProcessor& processor);
+    EqCurveDisplay (AdvancedEQProcessor& processor, pfs::ClashMonitor& clashMonitor);
     ~EqCurveDisplay() override = default;
 
     /** @brief Paints the grid, band curves, composite response, spectrum, handles, and tooltip. */
@@ -129,6 +130,18 @@ public:
      */
     int getSelectedBand() const { return selectedBand; }
 
+    /** @brief Selects one band (ignored if negative) and tells the control strip. */
+    void selectBand (int band)
+    {
+        if (band < 0)
+            return;
+        selectOnly (band);
+        notifySelection();
+    }
+
+    /** @brief The clash picked in the side panel, or nullptr. */
+    std::function<const pfs::ClashMonitor::Clash*()> getSelectedClash;
+
     /** @brief Returns the GL renderer for attachment to an OpenGLContext.
      *  @return Pointer to the CurveDisplayRenderer, or nullptr if not available.
      */
@@ -173,6 +186,8 @@ public:
 
 private:
     AdvancedEQProcessor& processor;
+    pfs::ClashMonitor& clashMonitor;
+    void drawClashes (juce::Graphics& g);
 
     // Display range
     enum DisplayRange { dB3 = 0, dB6, dB12, dB30 };

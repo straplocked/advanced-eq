@@ -16,6 +16,7 @@
  */
 
 #include <juce_graphics/juce_graphics.h>
+#include <pfs_core/pfs_core.h>
 
 /**
  * @namespace ColourPalette
@@ -170,4 +171,10 @@ namespace ColourPalette
     /** @brief Warm accent color used when analog mode is enabled. */
     inline juce::Colour analogAccent()     { return juce::Colour (0xff66cc33); }
     /** @} */
+
+    /** @brief Colours for the shared track clash panel and overlay. */
+    inline pfs::ClashColours clashColours()
+    {
+        return { panelTop(), knobBackground(), gridLineStrong(), textBright(), textDim(), compositeCurve() };
+    }
 }

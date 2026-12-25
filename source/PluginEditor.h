@@ -13,7 +13,6 @@
 #include "ui/components/EQMatchPanel.h"
 #include "ui/help/HelpOverlay.h"
 #include "ui/components/PresetBrowserPanel.h"
-#include "ui/components/InstanceListPanel.h"
 #include "ui/components/MidiMappingsPanel.h"
 #include "ui/LookAndFeel/AdvancedEqLookAndFeel.h"
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -43,19 +42,21 @@ private:
 
     // Main components
     HeaderToolbar headerToolbar;
+    pfs::ClashMonitor clashMonitor;
     EqCurveDisplay curveDisplay;
     BottomControlStrip controlStrip;
     LevelMeter levelMeter;
     EQMatchPanel matchPanel;
     HelpOverlay helpOverlay;
     PresetBrowserPanel presetBrowser;
-    InstanceListPanel instanceList;
+    pfs::ClashPanel clashPanel;
     MidiMappingsPanel midiMappingsPanel;
 
     // Fullscreen
     bool isFullScreen = false;
     juce::Rectangle<int> previousBounds;
     void toggleFullScreen();
+    void showClashPanel (bool show);
 
     // GPU-accelerated rendering, with a software fallback.
     //

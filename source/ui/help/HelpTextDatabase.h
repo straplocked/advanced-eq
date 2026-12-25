@@ -28,6 +28,7 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "bottom.analyzer",     "Spectrum Analyzer \xe2\x80\x94 toggles real-time FFT spectrum display (pre/post EQ)." },
         { "bottom.freeze",       "Freeze Analyzer \xe2\x80\x94 pauses the spectrum at the current frame for inspection." },
         { "bottom.match",        "EQ Match \xe2\x80\x94 opens the panel to capture a reference spectrum and auto-fit bands." },
+        { "bottom.clashes",      "Track Clashes \xe2\x80\x94 shows where this track and others with an Advanced plugin get in each other's way, and offers cuts that fix it." },
         { "bottom.sketch",       "EQ Sketch \xe2\x80\x94 draw a freehand curve and auto-generate matching bands." },
         { "bottom.browse",       "Preset Browser \xe2\x80\x94 search, filter, and favorite presets." },
         { "bottom.midiPC",       "MIDI Program Change \xe2\x80\x94 load presets via MIDI program change messages." },

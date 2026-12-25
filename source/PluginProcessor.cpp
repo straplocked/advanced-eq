@@ -42,6 +42,9 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawOutputWidth = apvts.getRawParameterValue (ParamIDs::kOutputWidth);
     rawOutputPan   = apvts.getRawParameterValue (ParamIDs::kOutputPan);
     rawLPQuality   = apvts.getRawParameterValue (ParamIDs::kLinearPhaseQuality);
+
+    trackLink.setCutHandler ([this] (const pfs::link::CutRequest& cut) { addCut (cut); });
+    trackLink.setChangeHandler ([this] { sessionStateChanged(); });
 }
 
 AdvancedEQProcessor::~AdvancedEQProcessor()
@@ -68,6 +71,7 @@ const juce::String AdvancedEQProcessor::getName() const
 void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     preparedBlockSize = juce::jmax (1, samplesPerBlock);
+    trackLink.prepare (sampleRate);
     processingChain.prepare (sampleRate, preparedBlockSize, getMainBusNumOutputChannels());
 
     // Apply the latency-relevant parameters now so the host gets the right
@@ -222,6 +226,9 @@ void AdvancedEQProcessor::process (juce::AudioBuffer<float>& buffer,
     auto mainBuffer = getBusBuffer (buffer, true, 0);
     hostBypass.process (mainBuffer, getLatencySamples(), bypassed,
                         [&] (juce::AudioBuffer<float>&) { render (buffer, midiMessages); });
+
+    // After the bypass: other tracks see what actually leaves this one
+    trackLink.pushOutput (mainBuffer);
 }
 
 void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -252,20 +259,6 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     }
 
     applyParameters();
-
-    // Publish band data to instance registry for collision detection
-    {
-        std::array<InstanceRegistry::BandInfo, Constants::kMaxBands> bandInfos;
-        for (int i = 0; i < Constants::kMaxBands; ++i)
-        {
-            auto params = bandAttachments[(size_t) i].getCurrentParameters();
-            bandInfos[(size_t) i].active = params.active;
-            bandInfos[(size_t) i].frequency = params.frequency;
-            bandInfos[(size_t) i].gain = params.gain;
-            bandInfos[(size_t) i].q = params.q;
-        }
-        instanceRegistry.publishBands (bandInfos.data(), Constants::kMaxBands);
-    }
 
     // Band solo (audition), set from the UI
     processingChain.setSoloBand (soloBand.load());
@@ -452,6 +445,67 @@ void AdvancedEQProcessor::copyBtoA()
     stateSlotA = stateSlotB.createCopy();
 }
 
+int AdvancedEQProcessor::addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra)
+{
+    for (int band = 0; band < Constants::kMaxBands; ++band)
+    {
+        if (apvts.getRawParameterValue (ParamIDs::bandParam (band, ParamIDs::kActive))->load() >= 0.5f)
+            continue;
+
+        // copyState() writes pending parameter changes to the tree, so that
+        // one undo takes back this band and nothing else.
+        apvts.copyState();
+        undoManager.beginNewTransaction ("Clash cut");
+
+        // An unused band may still hold old settings: start from the defaults
+        const auto prefix = ParamIDs::bandParam (band, {});
+        for (auto* p : getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+                if (r->getParameterID().startsWith (prefix) && ! juce::exactlyEqual (r->getValue(), r->getDefaultValue()))
+                    r->setValueNotifyingHost (r->getDefaultValue());
+
+        setBandParameter (band, ParamIDs::kFrequency, cut.hz);
+        setBandParameter (band, ParamIDs::kGain, cut.gainDb);
+        setBandParameter (band, ParamIDs::kQ, cut.q);
+        extra (band);
+        setBandParameter (band, ParamIDs::kActive, 1.0f);
+        apvts.copyState();
+        undoManager.beginNewTransaction();
+        return band;
+    }
+    return -1;
+}
+
+void AdvancedEQProcessor::setBandParameter (int band, const char* suffix, float value)
+{
+    if (auto* p = apvts.getParameter (ParamIDs::bandParam (band, suffix)))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+        p->endChangeGesture();
+    }
+}
+
+int AdvancedEQProcessor::addCut (const pfs::link::CutRequest& cut)
+{
+    return addBand (cut, [] (int) {});
+}
+
+int AdvancedEQProcessor::addDuck (const pfs::link::CutRequest& cut, float keyLevelDb)
+{
+    auto still = cut;
+    still.gainDb = 0.0f;
+    return addBand (still, [&] (int band)
+    {
+        // The full range is reached 20 dB above the threshold, so with the
+        // threshold 10 dB below the usual level, half of it is typical.
+        setBandParameter (band, ParamIDs::kDynEnabled, 1.0f);
+        setBandParameter (band, ParamIDs::kDynSidechain, 1.0f);
+        setBandParameter (band, ParamIDs::kDynThresh, juce::jlimit (Constants::kMinThreshold, Constants::kMaxThreshold, keyLevelDb - 10.0f));
+        setBandParameter (band, ParamIDs::kDynRange, 2.0f * cut.gainDb);
+    });
+}
+
 juce::AudioProcessorEditor* AdvancedEQProcessor::createEditor()
 {
     return new AdvancedEQEditor (*this);
@@ -476,6 +530,8 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.appendChild (ab, nullptr);
     }
 
+    state.appendChild (trackLink.toValueTree(), nullptr);
+
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     copyXmlToBinary (*xml, destData);
 }
@@ -495,6 +551,12 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
             midiLearnManager.setState (midiTree);
             newState.removeChild (midiTree, nullptr);
         }
+
+        // Name and priority on the track link (absent in older sessions)
+        auto linkTree = newState.getChildWithName (pfs::TrackLink::stateType);
+        trackLink.fromValueTree (linkTree);
+        if (linkTree.isValid())
+            newState.removeChild (linkTree, nullptr);
 
         // Restore A/B compare slots
         {
