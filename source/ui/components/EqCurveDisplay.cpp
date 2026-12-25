@@ -125,7 +125,9 @@ void EqCurveDisplay::timerCallback()
         // Analyzer Speed parameter (0 = fast, 1 = slow decay)
         if (auto* speedParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerSpd))
         {
-            const float smoothing = speedParam->load();
+            // The Speed value was tuned per frame at 60 fps: keep the same
+            // decay per second at the current UI rate.
+            const float smoothing = std::pow (speedParam->load(), 60.0f / (float) Constants::kUITimerHz);
             spectrumAnalyzerPre.setSmoothing (smoothing);
             spectrumAnalyzerPost.setSmoothing (smoothing);
         }
