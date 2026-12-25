@@ -275,37 +275,15 @@ bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
         return true;
     }
 
-    // Cmd+C = Copy selected band
     if (key == juce::KeyPress ('c', commandKey, 0))
     {
-        int band = curveDisplay.getSelectedBand();
-        if (band >= 0)
-            curveDisplay.copyBandToClipboard (band);
+        curveDisplay.copySelectedBands();
         return true;
     }
 
-    // Cmd+V = Paste to selected band (or first inactive)
     if (key == juce::KeyPress ('v', commandKey, 0))
     {
-        int band = curveDisplay.getSelectedBand();
-        if (band < 0)
-        {
-            // Find first inactive band and activate it
-            auto& apvts = processorRef.getAPVTS();
-            for (int b = 0; b < Constants::kMaxBands; ++b)
-            {
-                auto* active = apvts.getRawParameterValue (ParamIDs::bandParam (b, ParamIDs::kActive));
-                if (active->load() < 0.5f)
-                {
-                    if (auto* p = apvts.getParameter (ParamIDs::bandParam (b, ParamIDs::kActive)))
-                        p->setValueNotifyingHost (1.0f);
-                    band = b;
-                    break;
-                }
-            }
-        }
-        if (band >= 0)
-            curveDisplay.pasteBandFromClipboard (band);
+        curveDisplay.pasteBands();
         return true;
     }
 

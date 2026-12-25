@@ -38,8 +38,27 @@ namespace
     {
         band (p, 0, FilterType::Bell, 250.0f, 3.0f);
         setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+        setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
         setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
         setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
+    }
+
+    void spectral (AudioProcessor& p)
+    {
+        dynamics (p);
+        setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
+    }
+
+    /** `apply` with the resolution that sets the delay. */
+    pfs::test::Setup resolution (const char* name, int processMode, int quality, void (*apply) (AudioProcessor&) = nullptr)
+    {
+        return { name, [processMode, quality, apply] (AudioProcessor& p)
+        {
+            setParam (p, ParamIDs::kProcessMode, (float) processMode);
+            setParam (p, ParamIDs::kLinearPhaseQuality, (float) quality);
+            if (apply != nullptr)
+                apply (p);
+        } };
     }
 
     pfs::test::Setup mode (const char* name, int processMode, void (*apply) (AudioProcessor&) = nullptr)
@@ -64,6 +83,10 @@ namespace
             mode ("zero latency", 0),
             mode ("natural phase", 1),
             mode ("linear phase", 2),
+            resolution ("linear phase, low", 2, 0),
+            resolution ("linear phase, high", 2, 2),
+            resolution ("linear phase, very high", 2, 3),
+            resolution ("linear phase, maximum", 2, 4),
             // The EQ's oversampler is minimum-phase: its delay is not the same at every frequency.
             { "oversampling 2x", [] (AudioProcessor& p) { setParam (p, ParamIDs::kOversample, 1.0f); }, -80.0f, 1 },
             { "oversampling 4x", [] (AudioProcessor& p) { setParam (p, ParamIDs::kOversample, 2.0f); }, -80.0f, 1 },
@@ -74,12 +97,10 @@ namespace
             mode ("curve, linear phase", 2, curve),
             // Dynamic gain updates every 16 samples, counted from the start of each block.
             { "dynamic band", dynamics, -55.0f },
-            { "spectral band", [] (AudioProcessor& p)
-            {
-                band (p, 0, FilterType::Bell, 250.0f, 0.0f);
-                setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
-                setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralThresh), -40.0f);
-            } },
+            resolution ("spectral band, low", 0, 0, spectral),
+            resolution ("spectral band", 0, 1, spectral),
+            resolution ("spectral band, high", 0, 2, spectral),
+            resolution ("spectral band, linear phase", 2, 1, spectral),
             { "character + 4x", [] (AudioProcessor& p)
             {
                 curve (p);

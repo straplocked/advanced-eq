@@ -165,6 +165,32 @@ public:
      */
     bool getIsFirstOrder() const { return isFirstOrder; }
 
+    /** One section of a larger analog filter:
+        H(s) = (n2 s^2 + n1 s + n0) / (s^2 + k s + 1), s normalised to poleHz. */
+    struct Section
+    {
+        double n0 = 1.0, n1 = 0.0, n2 = 1.0, k = 1.0;
+        double poleHz = 1000.0;
+        double centreHz = 1000.0;   ///< Where the digital response has to be exact.
+        bool peak = false;          ///< The extremum sits at centreHz.
+        bool matched = true;        ///< false: bilinear, for zeros on the frequency axis.
+    };
+    void setSection (const Section& section);
+
+    /** For chains that must be warped as a whole: runs `warped` bilinear with
+        the integrator gain `warpedG`, standing for the analog `section`. */
+    void setSection (const Section& section, const Section& warped, double warpedG);
+
+    /** H(s) = (n1 s + n0) / (s + 1), s normalised to poleHz (any frequency,
+        also above Nyquist). Exact at DC and at Nyquist. */
+    void setFirstOrderSection (double n0, double n1, double poleHz);
+
+    /** Takes over another filter's response but keeps the own signal state. */
+    void copyCoefficientsFrom (const SVFFilter& other);
+
+    /** The analog response this filter stands for, phase included. */
+    std::complex<double> getAnalogResponse (double freq) const;
+
     /** Analog-prototype magnitude (dB) of the current second-order section
         at `freq`, i.e. what the filter would do without bilinear cramping.
         For tests. */

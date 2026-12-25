@@ -27,7 +27,8 @@
  * | Cmd + drag dot                  | frequency + Q (vertical = Q)             |
  * | Alt + drag dot                  | lock to one axis (decided by first move) |
  * | Shift + any drag / wheel / key  | fine adjustment                          |
- * | wheel over dot                  | Q (cut filters: slope)                   |
+ * | wheel over dot                  | Q (cut filters: slope, Shift: any slope) |
+ * | Alt + click dot                 | bypass the band                          |
  * | Cmd + wheel                     | gain                                     |
  * | Alt + wheel                     | dynamic range                            |
  * | Cmd + Alt + wheel               | gain and dynamic range, reverse-linked   |
@@ -38,8 +39,11 @@
  * | double-click dot                | type exact values                        |
  * | double-click / Cmd + click bg   | new band (Alt: dynamic band)             |
  * | drag background (with selection)| rubber-band select                       |
+ * | drag the overall curve          | new band there                           |
+ * | drag / wheel on the Hz scale    | zoom (up/down) and move (left/right)     |
  */
 
+#include "../../dsp/FilterTypes.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -162,16 +166,43 @@ namespace GraphGestures
         return steps;
     }
 
+    /** dB/oct per unit of wheel delta with Shift, for slopes between the steps. */
+    constexpr float kSlopePerWheelUnit = 8.0f;
+
+    // ------------------------------------------------------------------ zoom
+
+    /** The visible part of the frequency axis: 0 to 1 is all of it. */
+    struct View
+    {
+        float start = 0.0f, span = 1.0f;
+
+        static constexpr float kMinSpan = 0.12f;    // about 1.4 octaves
+
+        bool isZoomed() const { return span < 0.9999f; }
+        float toScreen (float normalised) const { return (normalised - start) / span; }
+        float fromScreen (float x) const { return start + x * span; }
+
+        /** @param anchor  the screen position (0 to 1) that stays in place */
+        View zoomed (float factor, float anchor) const
+        {
+            const float newSpan = std::clamp (span * factor, kMinSpan, 1.0f);
+            return View { fromScreen (anchor) - anchor * newSpan, newSpan }.limited();
+        }
+        View moved (float screenDistance) const { return View { start - screenDistance * span, span }.limited(); }
+        View limited() const { return { std::clamp (start, 0.0f, 1.0f - span), span }; }
+    };
+
     // ---------------------------------------------------------------- clicks
 
-    enum class DotClick { Select, ToggleSelection, RangeSelect, NextShape, NextSlope };
+    enum class DotClick { Select, ToggleSelection, RangeSelect, NextShape, NextSlope, ToggleBypass };
 
-    /** What a plain click (no drag) on a band dot does. Shape/slope cycling
+    /** What a plain click (no drag) on a band dot does. The Alt ones
      *  fire on mouse-up so an Alt-drag that starts on a dot still drags. */
     inline DotClick dotClickFor (const Mods& m)
     {
         if (m.cmd && m.alt)   return DotClick::NextShape;
         if (m.alt && m.shift) return DotClick::NextSlope;
+        if (m.alt)            return DotClick::ToggleBypass;
         if (m.cmd)            return DotClick::ToggleSelection;
         if (m.shift)          return DotClick::RangeSelect;
         return DotClick::Select;
@@ -204,6 +235,13 @@ namespace GraphGestures
     }
 
     // ------------------------------------------------------- band creation
+
+    /** Whether the gain of a band does anything. */
+    inline bool shapeHasGain (FilterType type)
+    {
+        return type == FilterType::Bell || type == FilterType::LowShelf || type == FilterType::HighShelf
+            || type == FilterType::TiltShelf || type == FilterType::FlatTilt;
+    }
 
     /** Shape for a band created by double-click at normalised x (0 = left
      *  edge, 1 = right edge). Far left/right make cut filters, like the

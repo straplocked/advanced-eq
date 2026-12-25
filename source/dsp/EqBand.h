@@ -10,7 +10,6 @@
 #include "FilterTypes.h"
 #include "EnvelopeFollower.h"
 #include "DynamicProcessor.h"
-#include "SpectralDynamicsProcessor.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -24,16 +23,27 @@ struct BandParameters
     float frequency = 1000.0f;
     float gain = 0.0f;
     float q = 1.0f;
-    int slopeDBPerOct = 12;
+    float slope = 12.0f;                // dB/oct, see Slope
     StereoPlacement stereoPlacement = StereoPlacement::Stereo;
 
     // Dynamic EQ
     bool dynamicEnabled = false;
+    bool autoThreshold = false;         // follows what the band usually hears
     float dynamicThreshold = -20.0f;
     float dynamicRange = 0.0f;
     float dynamicAttack = 10.0f;
     float dynamicRelease = 100.0f;
-    bool externalSidechain = false;   // key the dynamics from the sidechain bus
+    bool externalSidechain = false;     // key the dynamics from the sidechain bus
+    bool freeTrigger = false;           // listens to a range of its own, not the band's
+    float triggerLow = 200.0f;
+    float triggerHigh = 5000.0f;
+
+    // Spectral mode: SpectralEngine does the dynamics, this band only its static curve
+    bool spectral = false;
+    float spectralDensity = 50.0f;
+    bool spectralTilt = true;
+
+    bool operator== (const BandParameters&) const = default;
 };
 
 class EqBand
@@ -41,15 +51,19 @@ class EqBand
 public:
     EqBand() = default;
 
-    void prepare (double sampleRate, int maxBlockSize);
+    void prepare (double sampleRate);
 
     /** Switch the processing rate (e.g. when oversampling changes) without
         allocating, so it is safe to call from the audio thread. */
     void setProcessingRate (double sampleRate);
     void reset();
     void updateParameters (const BandParameters& params);
-    void setCharacterMode (int mode);
-    void setSpectralDynamics (bool enabled, float threshold, float range, float ratio);
+
+    /** How much bells tighten as their gain grows (0 = not at all). */
+    void setProportionalQ (float amount);
+
+    /** A bell's Q after that. */
+    static float tightenQ (float q, float gainDb, float amount) { return q * (1.0f + amount * std::abs (gainDb) / 30.0f); }
 
     /** Call before processing each block. Starts, stops or moves the band
         without a click: it fades to and from the dry signal.
@@ -92,18 +106,10 @@ public:
 
     bool isActive() const { return active; }
 
-    /** True for bands whose gain changes over time (dynamic EQ or spectral
-        dynamics). The linear/natural phase kernels only hold static bands;
-        these run as IIR bands after the FIR stage. */
-    bool isDynamicBand() const { return active && (dynamicEnabled || spectralEnabled); }
-    bool isSpectralEnabled() const { return spectralEnabled; }
-
-    /** Latency this band adds to the stereo pass (spectral dynamics only). */
-    int getLatencyInSamples() const
-    {
-        return (active && spectralEnabled && currentParams.stereoPlacement == StereoPlacement::Stereo)
-                   ? spectralProcs[0].getLatencyInSamples() : 0;
-    }
+    /** True for bands whose own gain changes over time. The linear/natural
+        phase kernels only hold static bands; these run as IIR bands after the
+        FIR stage. */
+    bool isDynamicBand() const { return active && dynamicEnabled; }
     FilterType getFilterType() const { return filterType; }
     StereoPlacement getStereoPlacement() const { return currentParams.stereoPlacement; }
     const BandParameters& getCurrentParams() const { return currentParams; }
@@ -123,6 +129,7 @@ private:
 
     void adoptParameters();
     void configureFilters();
+    void setCoefficients (float freq, float q, float gain);
     void startDynamics();
     void run (float* const* data, const float* const* keys, int numChannels, int numSamples);
 
@@ -141,7 +148,7 @@ private:
     BandParameters currentParams;
     bool active = false;
     FilterType filterType = FilterType::Bell;
-    int slope = 12;
+    float slope = 12.0f;
     StereoPlacement stereoPlacement = StereoPlacement::Stereo;
 
     // Smoothed parameters for zipper-free changes
@@ -169,20 +176,21 @@ private:
     bool detectorBroadband = false;
     void configureDetector (const BandParameters& p);
 
+    // A trigger range of its own: a low cut (`detectors`) and a high cut
+    std::array<SVFFilter, kMaxChannels> detectorHighCuts;
+    float detectorHighFreq = -1.0f;
+    bool detectorFree = false;
+    void prepareDetectors();
+
     const float* const* sidechainChannels = nullptr;
     int numSidechainChannels = 0;
     float detectorInput (int ch, float x)
     {
-        return detectorBroadband ? x : detectors[(size_t) ch].processSample (x);
+        if (detectorBroadband)
+            return x;
+        x = detectors[(size_t) ch].processSample (x);
+        return detectorFree ? detectorHighCuts[(size_t) ch].processSample (x) : x;
     }
 
     static constexpr int kCoeffUpdateInterval = 4;
-
-
-    // Spectral dynamics
-    bool spectralEnabled = false;
-    float spectralThreshold = -20.0f;
-    float spectralRange = -12.0f;
-    float spectralRatio = 4.0f;
-    std::array<SpectralDynamicsProcessor, kMaxChannels> spectralProcs;
 };

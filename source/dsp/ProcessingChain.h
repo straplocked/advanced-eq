@@ -43,6 +43,7 @@
 #include "FilterTypes.h"
 #include "LinearPhaseEngine.h"
 #include "NaturalPhaseEngine.h"
+#include "SpectralEngine.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
@@ -104,8 +105,8 @@ public:
     {
         int processingMode = 0;
         int oversampling = 0;       // zero latency mode only
-        int linearPhaseQuality = 0; // linear phase mode only
-        juce::uint32 delayedBands = 0;  // one bit per band that adds delay (spectral)
+        int resolution = 0;         // linear phase mode and spectral bands
+        bool spectral = false;      // some band works spectrally
         bool operator== (const Structure&) const = default;
     };
 
@@ -190,8 +191,22 @@ public:
     /** Set character mode: 0=Clean, 1=Smooth, 2=Vintage, 3=Aggressive */
     void setCharacterMode (int mode);
 
-    /** Set linear phase quality: 0=Low(2048), 1=Medium(4096), 2=High(8192) */
-    void setLinearPhaseQuality (int quality);
+    /** How much bells tighten in a character mode, see EqBand::tightenQ(). */
+    static float proportionalQFor (int characterMode, bool gainQInteraction);
+
+    /** Bells tighten as their gain grows, in every character. */
+    void setGainQInteraction (bool enabled);
+
+    /** Resolution of the linear phase mode and of spectral bands: 0 = low,
+        1 = medium, 2 = high, 3 = very high, 4 = maximum. */
+    void setResolution (int resolution);
+
+    /** Runs the spectral stage. It adds delay, so it is part of the Structure. */
+    void setSpectralActive (bool active);
+    const SpectralEngine& getSpectralEngine() const { return spectralEngine; }
+
+    /** While set, the output is what this band's dynamics listen to (-1 = off). */
+    void setTriggerAudition (int bandIndex) { triggerAuditionBand = bandIndex; }
 
     /** Set the solo band index (-1 = off, 0-23 = solo that band). */
     void setSoloBand (int bandIndex);
@@ -237,11 +252,10 @@ public:
      */
     int getLatencyInSamples() const;
 
-    /** Upper bound of getLatencyInSamples(): every band spectral, on top of
-        the longest linear-phase kernel. */
+    /** Upper bound of getLatencyInSamples(). */
     static constexpr int getMaxLatencyInSamples()
     {
-        return Constants::kMaxBands * SpectralDynamicsProcessor::kFftSize + PhaseFirEngine::kMaxKernelSize / 2;
+        return SpectralEngine::kMaxLatency + PhaseFirEngine::kMaxKernelSize / 2;
     }
 
     /** Linear/natural phase engines (exposed for tests). */
@@ -281,19 +295,28 @@ private:
     void computeTargetCompositeMagnitude (const double* frequencies, double* magnitudes,
                                           int numPoints) const;
 
-    /** Static (non-dynamic) target response of the bands in one placement
-        group, for the FIR kernels. Caller must hold responseLock. */
-    void computeTargetGroupMagnitude (int group, const double* frequencies, double* magnitudes,
-                                      int numPoints) const;
+    /** Target response of the static bands in one placement group, for the
+        FIR kernels. Returns false if there are none. Any thread. */
+    bool computeGroupResponse (int group, const double* frequencies, std::complex<double>* response,
+                               int numPoints);
+
+    /** Bands whose own gain moves run as IIR filters after the FIR stage. */
+    static bool isDynamic (const BandParameters& p) { return p.dynamicEnabled && ! p.spectral; }
+
+    void updateProportionalQ();
+    void updateSpectralBand (int index, const BandParameters& params);
+    void captureTrigger (const juce::AudioBuffer<float>& input);
+    void applyTriggerAudition (juce::AudioBuffer<float>& buffer);
+    int fixedDelayBeforeBands() const;
 
     // Target-response model (static band settings), used for auto gain and
     // the linear/natural phase kernels.
     std::array<CascadedFilter, Constants::kMaxBands> responseFilters;
     std::array<BandParameters, Constants::kMaxBands> lastParams {};
-    std::array<bool, Constants::kMaxBands> lastSpectral {};
     std::array<BandParameters, Constants::kMaxBands> committedParams {};   // guarded by responseLock
-    std::array<bool, Constants::kMaxBands> committedSpectral {};          // guarded by responseLock
     int targetCharacterMode = 0;
+    bool gainQInteraction = false;
+    float targetProportionalQ = 0.0f;
     juce::SpinLock responseLock;
     bool responseDirty = true;
     bool nonRealtime = false;
@@ -321,7 +344,7 @@ private:
     // External sidechain
     const juce::AudioBuffer<float>* sidechain = nullptr;
     juce::AudioBuffer<float> scWork;     // 4 ch: L, R, mid, side at the band rate
-    juce::AudioBuffer<float> scDelay;    // 2 ch circular delay (FIR modes)
+    juce::AudioBuffer<float> scDelay;    // 2 ch circular delay up to the bands
     int scDelayPos = 0;
     bool scValid = false;
     int scNumChannels = 0;
@@ -331,6 +354,16 @@ private:
     int soloBandIndex = -1;
     CascadedFilter soloFilterL;
     CascadedFilter soloFilterR;
+    bool updateSoloFilters (const BandParameters& params);
+
+    // Listening to a band's trigger
+    int triggerAuditionBand = -1;
+    bool triggerCaptured = false;
+    juce::AudioBuffer<float> triggerSignal;
+    std::array<SVFFilter, 2> triggerLowCut, triggerHighCut;
+
+    SpectralEngine spectralEngine;
+    bool spectralActive = false;
 
     // Oversampling
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler2x;

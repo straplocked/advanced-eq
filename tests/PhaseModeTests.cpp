@@ -25,14 +25,14 @@ namespace
     }
 
     void band (AdvancedEQProcessor& p, int b, FilterType type, float freq, float gain, float q,
-               StereoPlacement placement, int slopeIndex = 1)
+               StereoPlacement placement, float slope = 12.0f)
     {
         setP (p, ParamIDs::bandParam (b, ParamIDs::kActive), 1.0f);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kType), (float) (int) type);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kFrequency), freq);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kGain), gain);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kQ), q);
-        setP (p, ParamIDs::bandParam (b, ParamIDs::kSlope), (float) slopeIndex);
+        setP (p, ParamIDs::bandParam (b, ParamIDs::kSlope), slope);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kStereo), (float) (int) placement);
     }
 
@@ -273,7 +273,8 @@ public:
             p.prepareToPlay (kSr, kBlock);
             band (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f, StereoPlacement::Stereo);
             setP (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
-            setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
+            setP (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
+        setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
             setP (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
             band (p, 1, FilterType::Bell, 300.0f, 4.0f, 1.0f, StereoPlacement::Stereo);
             setP (p, ParamIDs::kProcessMode, (float) mode);
@@ -394,6 +395,7 @@ namespace
     {
         band (p, 0, FilterType::Bell, 1000.0f, 0.0f, 1.0f, placement);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+        setP (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynSidechain), external ? 1.0f : 0.0f);

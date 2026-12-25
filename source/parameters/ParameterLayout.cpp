@@ -11,7 +11,23 @@
 
 #include "ParameterLayout.h"
 #include "ParameterIDs.h"
+#include "../dsp/FilterTypes.h"
 #include "../utils/Constants.h"
+#include <pfs_core/pfs_core.h>
+
+juce::String ParamIDs::slopeToText (double slope)
+{
+    if (Slope::isBrickwall (slope))
+        return "Brickwall";
+    const bool whole = std::abs (slope - std::round (slope)) < 0.05;
+    return pfs::ValueText::fixed (juce::jmin (slope, Slope::kMax), whole ? 0 : 1) + " dB/oct";
+}
+
+double ParamIDs::slopeFromText (const juce::String& text)
+{
+    return text.trimStart().startsWithIgnoreCase ("b") ? Slope::kBrickwall
+                                                       : juce::jlimit (0.0, Slope::kMax, text.getDoubleValue());
+}
 
 namespace ParameterLayout
 {
@@ -20,7 +36,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
-    // ---- Per-band parameters (24 bands x 12 params = 288 parameters) ----
+    // ---- Per-band parameters (more of them after the global ones) ----
     for (int i = 0; i < Constants::kMaxBands; ++i)
     {
         auto bandName = "Band " + juce::String (i + 1);
@@ -62,12 +78,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                 Constants::kMinQ, Constants::kMaxQ, 0.0f, 0.4f),
             Constants::kDefaultQ));
 
-        // Slope (choice: 6/12/18/24/36/48/72/96/Brickwall)
-        layout.add (std::make_unique<juce::AudioParameterChoice> (
+        // Slope: 0 to 96 dB/oct, and Brickwall at the top
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kSlope), 1 },
             bandName + " Slope",
-            ParamIDs::getSlopeNames(),
-            1)); // Default: 12 dB/oct
+            juce::NormalisableRange<float> (0.0f, (float) Slope::kBrickwall, 0.1f),
+            (float) Slope::kDefault,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction ([] (float v, int) { return ParamIDs::slopeToText (v); })
+                .withValueFromStringFunction ([] (const juce::String& t) { return (float) ParamIDs::slopeFromText (t); })));
 
         // Stereo Placement
         layout.add (std::make_unique<juce::AudioParameterChoice> (
@@ -221,34 +240,41 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             0)); // Default: Main
     }
 
-    // Per-band spectral dynamics params (4 per band x 24 = 96 params)
     for (int i = 0; i < Constants::kMaxBands; ++i)
     {
-        auto bandName = "Band " + juce::String (i + 1);
+        const auto bandName = "Band " + juce::String (i + 1);
+        auto id = [i] (const char* suffix) { return juce::ParameterID { ParamIDs::bandParam (i, suffix), 1 }; };
+        const juce::NormalisableRange<float> frequencies (Constants::kMinFrequency, Constants::kMaxFrequency, 0.0f, 0.3f);
 
-        layout.add (std::make_unique<juce::AudioParameterBool> (
-            juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kSpectralOn), 1 },
-            bandName + " Spectral",
-            false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id (ParamIDs::kSpectralOn), bandName + " Spectral", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kSpectralDensity), bandName + " Spectral Density",
+                                                                 juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id (ParamIDs::kSpectralTilt), bandName + " Spectral Tilt", true));
 
-        layout.add (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kSpectralThresh), 1 },
-            bandName + " Spectral Thresh",
-            juce::NormalisableRange<float> (-60.0f, 0.0f, 0.1f),
-            -20.0f));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id (ParamIDs::kBypass), bandName + " Bypass", false));
 
-        layout.add (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kSpectralRange), 1 },
-            bandName + " Spectral Range",
-            juce::NormalisableRange<float> (-30.0f, 0.0f, 0.1f),
-            -12.0f));
-
-        layout.add (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kSpectralRatio), 1 },
-            bandName + " Spectral Ratio",
-            juce::NormalisableRange<float> (1.0f, 20.0f, 0.1f),
-            4.0f));
+        layout.add (std::make_unique<juce::AudioParameterBool> (id (ParamIDs::kDynAuto), bandName + " Auto Threshold", true));
+        layout.add (std::make_unique<juce::AudioParameterChoice> (id (ParamIDs::kDynTrigger), bandName + " Trigger",
+                                                                  juce::StringArray { "Band", "Free" }, 0));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynLow), bandName + " Trigger Low", frequencies, 200.0f));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynHigh), bandName + " Trigger High", frequencies, 5000.0f));
     }
+
+    // Scales the gains and dynamic ranges of all bands
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { ParamIDs::kGainScale, 1 }, "Gain Scale",
+        juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f));
+
+    // Bells tighten as their gain grows
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { ParamIDs::kGainQ, 1 }, "Gain-Q Interaction", false));
+
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { ParamIDs::kPanMode, 1 }, "Pan Mode",
+        juce::StringArray { "Left/Right", "Mid/Side" }, 0));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { ParamIDs::kPluginBypass, 1 }, "Bypass", false));
 
     return layout;
 }

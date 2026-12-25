@@ -37,13 +37,17 @@ public:
         };
         const auto dynamics = [] (juce::AudioProcessor& p)
         {
+            setParam (p, band (ParamIDs::kDynAuto), 0.0f);
             setParam (p, band (ParamIDs::kDynThresh), -40.0f);
             setParam (p, band (ParamIDs::kDynRange), -18.0f);
         };
         const auto spectral = [] (juce::AudioProcessor& p)
         {
+            setParam (p, band (ParamIDs::kDynEnabled), 1.0f);
+            setParam (p, band (ParamIDs::kDynAuto), 0.0f);
+            setParam (p, band (ParamIDs::kDynThresh), -40.0f);
+            setParam (p, band (ParamIDs::kDynRange), -18.0f);
             setParam (p, band (ParamIDs::kSpectralOn), 1.0f);
-            setParam (p, band (ParamIDs::kSpectralThresh), -40.0f);
         };
 
         const std::vector<Change> changes {
@@ -51,8 +55,15 @@ public:
             { "band off", band (ParamIDs::kActive), 1, 0, {} },
             { "bell to high shelf", band (ParamIDs::kType), (float) (int) FilterType::Bell, (float) (int) FilterType::HighShelf, {} },
             { "bell to low pass", band (ParamIDs::kType), (float) (int) FilterType::Bell, (float) (int) FilterType::LowPass, {} },
-            { "steeper slope", band (ParamIDs::kSlope), 1, 7, highPass },
-            { "gentler slope", band (ParamIDs::kSlope), 7, 1, highPass },
+            { "steeper slope", band (ParamIDs::kSlope), 12, 72, highPass },
+            { "gentler slope", band (ParamIDs::kSlope), 72, 12, highPass },
+            { "to brickwall", band (ParamIDs::kSlope), 12, 100, highPass },
+            { "steeper bell", band (ParamIDs::kSlope), 12, 36, {} },
+            { "band bypass", band (ParamIDs::kBypass), 0, 1, {} },
+            { "band back in", band (ParamIDs::kBypass), 1, 0, {} },
+            { "gain scale", ParamIDs::kGainScale, 100, 0, {} },
+            { "gain-Q interaction", ParamIDs::kGainQ, 0, 1, {} },
+            { "spectral resolution", ParamIDs::kLinearPhaseQuality, 0, 2, spectral },
             { "stereo to mid", band (ParamIDs::kStereo), (float) (int) StereoPlacement::Stereo, (float) (int) StereoPlacement::Mid, {} },
             { "side to left", band (ParamIDs::kStereo), (float) (int) StereoPlacement::Side, (float) (int) StereoPlacement::Left, {} },
             { "dynamics on", band (ParamIDs::kDynEnabled), 0, 1, dynamics },

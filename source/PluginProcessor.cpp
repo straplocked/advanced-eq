@@ -13,6 +13,7 @@
 #include "PluginEditor.h"
 #include "parameters/ParameterLayout.h"
 #include "parameters/ParameterIDs.h"
+#include "presets/StateMigration.h"
 #include "utils/MathUtils.h"
 
 AdvancedEQProcessor::AdvancedEQProcessor()
@@ -21,6 +22,7 @@ AdvancedEQProcessor::AdvancedEQProcessor()
                       .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)
                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undoManager, "AdvancedEQState", ParameterLayout::createLayout()),
+      bandEditor (apvts),
       presetManager (apvts),
       midiLearnManager (apvts)
 {
@@ -42,6 +44,9 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawOutputWidth = apvts.getRawParameterValue (ParamIDs::kOutputWidth);
     rawOutputPan   = apvts.getRawParameterValue (ParamIDs::kOutputPan);
     rawLPQuality   = apvts.getRawParameterValue (ParamIDs::kLinearPhaseQuality);
+    rawGainQ       = apvts.getRawParameterValue (ParamIDs::kGainQ);
+    rawPanMode     = apvts.getRawParameterValue (ParamIDs::kPanMode);
+    rawBypass      = apvts.getRawParameterValue (ParamIDs::kPluginBypass);
 
     trackLink.setCutHandler ([this] (const pfs::link::CutRequest& cut) { addCut (cut); });
     trackLink.setChangeHandler ([this] { sessionStateChanged(); });
@@ -77,7 +82,9 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     // Apply the latency-relevant parameters now so the host gets the right
     // latency before playback starts (not only after the first block).
     processingChain.setProcessingMode ((int) rawProcessMode->load());
-    processingChain.setLinearPhaseQuality ((int) rawLPQuality->load());
+    const auto structure = getWantedStructure();
+    processingChain.setResolution (structure.resolution);
+    processingChain.setSpectralActive (structure.spectral);
     processingChain.setOversamplingFactor ((int) rawOversample->load());
     setLatencySamples (processingChain.getLatencyInSamples());
 
@@ -105,6 +112,7 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     smoothedWidth.setCurrentAndTargetValue (rawOutputWidth->load());
     smoothedPan.reset (sampleRate, 0.02);
     smoothedPan.setCurrentAndTargetValue (rawOutputPan->load());
+    panSides = rawPanMode->load() >= 0.5f;
     smoothedPolarity.reset (sampleRate, 0.01);
     smoothedPolarity.setCurrentAndTargetValue (rawPhaseInvert->load() >= 0.5f ? -1.0f : 1.0f);
 
@@ -150,35 +158,30 @@ bool AdvancedEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 void AdvancedEQProcessor::pushBandParameters()
 {
     for (int i = 0; i < Constants::kMaxBands; ++i)
-    {
-        auto params = bandAttachments[(size_t) i].getCurrentParameters();
-        processingChain.updateBand (i, params);
-
-        // Spectral dynamics (separate from IIR cascade path)
-        auto* band = processingChain.getBand (i);
-        if (band != nullptr)
-        {
-            band->setSpectralDynamics (
-                bandAttachments[(size_t) i].getSpectralEnabled(),
-                bandAttachments[(size_t) i].getSpectralThreshold(),
-                bandAttachments[(size_t) i].getSpectralRange(),
-                bandAttachments[(size_t) i].getSpectralRatio());
-        }
-    }
+        processingChain.updateBand (i, bandAttachments[(size_t) i].getCurrentParameters());
 }
 
-void AdvancedEQProcessor::applyParameters()
+ProcessingChain::Structure AdvancedEQProcessor::getWantedStructure() const
 {
     ProcessingChain::Structure wanted;
     wanted.processingMode = (int) rawProcessMode->load();
     if (wanted.processingMode == 0)
         wanted.oversampling = (int) rawOversample->load();
-    if (wanted.processingMode == 2)
-        wanted.linearPhaseQuality = (int) rawLPQuality->load();
-    for (int i = 0; i < Constants::kMaxBands; ++i)
-        if (bandAttachments[(size_t) i].addsDelay())
-            wanted.delayedBands |= (juce::uint32) 1 << i;
+    for (const auto& band : bandAttachments)
+        wanted.spectral = wanted.spectral || band.isSpectral();
 
+    // Only what changes something: other settings need no fade
+    const int resolution = (int) rawLPQuality->load();
+    if (wanted.processingMode == 2)
+        wanted.resolution = resolution;
+    else if (wanted.spectral)
+        wanted.resolution = juce::jmin (resolution, SpectralEngine::kNumResolutions - 1);
+    return wanted;
+}
+
+void AdvancedEQProcessor::applyParameters()
+{
+    const auto wanted = getWantedStructure();
     if (! processingChain.requestStructure (wanted))
         return;     // fading out first
 
@@ -191,8 +194,9 @@ void AdvancedEQProcessor::applyParameters()
     processingChain.setProcessingMode (wanted.processingMode);
     if (wanted.processingMode == 0)
         processingChain.setOversamplingFactor (wanted.oversampling);
-    if (wanted.processingMode == 2)
-        processingChain.setLinearPhaseQuality (wanted.linearPhaseQuality);
+    processingChain.setSpectralActive (wanted.spectral);
+    if (wanted.processingMode == 2 || wanted.spectral)
+        processingChain.setResolution (wanted.resolution);
 
     // Output gain with optional auto gain compensation
     float outputGainDB = rawOutputGain->load();
@@ -201,6 +205,7 @@ void AdvancedEQProcessor::applyParameters()
     processingChain.setOutputGain (outputGainDB);
 
     processingChain.setCharacterMode ((int) rawAnalogMode->load());
+    processingChain.setGainQInteraction (rawGainQ->load() >= 0.5f);
 
     processingChain.structureApplied();
 }
@@ -224,7 +229,7 @@ void AdvancedEQProcessor::process (juce::AudioBuffer<float>& buffer,
     pfs::removeInvalidSamples (buffer);
 
     auto mainBuffer = getBusBuffer (buffer, true, 0);
-    hostBypass.process (mainBuffer, getLatencySamples(), bypassed,
+    hostBypass.process (mainBuffer, getLatencySamples(), bypassed || rawBypass->load() >= 0.5f,
                         [&] (juce::AudioBuffer<float>&) { render (buffer, midiMessages); });
 
     // After the bypass: other tracks see what actually leaves this one
@@ -262,6 +267,7 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
 
     // Band solo (audition), set from the UI
     processingChain.setSoloBand (soloBand.load());
+    processingChain.setTriggerAudition (triggerAuditionBand.load());
 
     // Update analyzer resolution
     fftProcessorPre.setResolution ((int) rawAnalyzerRes->load());
@@ -325,12 +331,17 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // so automation and toggles do not click (they were applied raw).
     {
         smoothedWidth.setTargetValue (rawOutputWidth->load());
-        smoothedPan.setTargetValue (juce::jlimit (-1.0f, 1.0f, rawOutputPan->load()));
         smoothedPolarity.setTargetValue (rawPhaseInvert->load() >= 0.5f ? -1.0f : 1.0f);
 
         const int ns = mainBuffer.getNumSamples();
         const int numCh = mainBuffer.getNumChannels();
         const bool stereo = numCh >= 2;
+
+        // Between left/right and mid/side the pan passes through the centre
+        const bool wantsSides = rawPanMode->load() >= 0.5f;
+        if (wantsSides != panSides && std::abs (smoothedPan.getCurrentValue()) < 1.0e-4f)
+            panSides = wantsSides;
+        smoothedPan.setTargetValue (wantsSides == panSides ? juce::jlimit (-1.0f, 1.0f, rawOutputPan->load()) : 0.0f);
 
         const bool needsStage = smoothedWidth.isSmoothing() || smoothedPan.isSmoothing()
                                 || smoothedPolarity.isSmoothing()
@@ -353,10 +364,13 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
                 {
                     const float mid  = (dataL[i] + dataR[i]) * 0.5f;
                     const float side = (dataL[i] - dataR[i]) * 0.5f * width;
-                    const float gainL = pan > 0.0f ? 1.0f - pan : 1.0f;
-                    const float gainR = pan < 0.0f ? 1.0f + pan : 1.0f;
-                    dataL[i] = (mid + side) * gainL * polarity;
-                    dataR[i] = (mid - side) * gainR * polarity;
+                    // Turns the far side down: L or R, or mid or side
+                    const float first  = pan > 0.0f ? 1.0f - pan : 1.0f;
+                    const float second = pan < 0.0f ? 1.0f + pan : 1.0f;
+                    const float left  = panSides ? first * mid + second * side : first * (mid + side);
+                    const float right = panSides ? first * mid - second * side : second * (mid - side);
+                    dataL[i] = left * polarity;
+                    dataR[i] = right * polarity;
                 }
                 else
                 {
@@ -447,43 +461,18 @@ void AdvancedEQProcessor::copyBtoA()
 
 int AdvancedEQProcessor::addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra)
 {
-    for (int band = 0; band < Constants::kMaxBands; ++band)
-    {
-        if (apvts.getRawParameterValue (ParamIDs::bandParam (band, ParamIDs::kActive))->load() >= 0.5f)
-            continue;
+    // copyState() writes pending parameter changes to the tree, so that one
+    // undo takes back this band and nothing else.
+    apvts.copyState();
+    undoManager.beginNewTransaction ("Clash cut");
 
-        // copyState() writes pending parameter changes to the tree, so that
-        // one undo takes back this band and nothing else.
-        apvts.copyState();
-        undoManager.beginNewTransaction ("Clash cut");
-
-        // An unused band may still hold old settings: start from the defaults
-        const auto prefix = ParamIDs::bandParam (band, {});
-        for (auto* p : getParameters())
-            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-                if (r->getParameterID().startsWith (prefix) && ! juce::exactlyEqual (r->getValue(), r->getDefaultValue()))
-                    r->setValueNotifyingHost (r->getDefaultValue());
-
-        setBandParameter (band, ParamIDs::kFrequency, cut.hz);
-        setBandParameter (band, ParamIDs::kGain, cut.gainDb);
-        setBandParameter (band, ParamIDs::kQ, cut.q);
+    const int band = bandEditor.add (cut.hz, cut.gainDb, FilterType::Bell, cut.q);
+    if (band >= 0)
         extra (band);
-        setBandParameter (band, ParamIDs::kActive, 1.0f);
-        apvts.copyState();
-        undoManager.beginNewTransaction();
-        return band;
-    }
-    return -1;
-}
 
-void AdvancedEQProcessor::setBandParameter (int band, const char* suffix, float value)
-{
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (band, suffix)))
-    {
-        p->beginChangeGesture();
-        p->setValueNotifyingHost (p->convertTo0to1 (value));
-        p->endChangeGesture();
-    }
+    apvts.copyState();
+    undoManager.beginNewTransaction();
+    return band;
 }
 
 int AdvancedEQProcessor::addCut (const pfs::link::CutRequest& cut)
@@ -499,10 +488,11 @@ int AdvancedEQProcessor::addDuck (const pfs::link::CutRequest& cut, float keyLev
     {
         // The full range is reached 20 dB above the threshold, so with the
         // threshold 10 dB below the usual level, half of it is typical.
-        setBandParameter (band, ParamIDs::kDynEnabled, 1.0f);
-        setBandParameter (band, ParamIDs::kDynSidechain, 1.0f);
-        setBandParameter (band, ParamIDs::kDynThresh, juce::jlimit (Constants::kMinThreshold, Constants::kMaxThreshold, keyLevelDb - 10.0f));
-        setBandParameter (band, ParamIDs::kDynRange, 2.0f * cut.gainDb);
+        bandEditor.set (band, ParamIDs::kDynEnabled, 1.0f);
+        bandEditor.set (band, ParamIDs::kDynSidechain, 1.0f);
+        bandEditor.set (band, ParamIDs::kDynAuto, 0.0f);
+        bandEditor.set (band, ParamIDs::kDynThresh, juce::jlimit (Constants::kMinThreshold, Constants::kMaxThreshold, keyLevelDb - 10.0f));
+        bandEditor.set (band, ParamIDs::kDynRange, 2.0f * cut.gainDb);
     });
 }
 
@@ -514,6 +504,7 @@ juce::AudioProcessorEditor* AdvancedEQProcessor::createEditor()
 void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    StateMigration::stamp (state);
 
     // Append MIDI mappings to the state tree
     state.appendChild (midiLearnManager.getState(), nullptr);
@@ -526,7 +517,11 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
         ab.setProperty ("activeSlot", currentSlotIsA ? "A" : "B", nullptr);
         const auto& other = currentSlotIsA ? stateSlotB : stateSlotA;
         if (other.isValid())
-            ab.appendChild (other.createCopy(), nullptr);
+        {
+            auto copy = other.createCopy();
+            StateMigration::stamp (copy);
+            ab.appendChild (copy, nullptr);
+        }
         state.appendChild (ab, nullptr);
     }
 
@@ -571,11 +566,16 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
                 currentSlotIsA = abTree.getProperty ("activeSlot", "A").toString() != "B";
                 auto other = abTree.getChildWithName (apvts.state.getType());
                 if (other.isValid())
-                    (currentSlotIsA ? stateSlotB : stateSlotA) = other.createCopy();
+                {
+                    other = other.createCopy();
+                    StateMigration::upgrade (other);
+                    (currentSlotIsA ? stateSlotB : stateSlotA) = other;
+                }
                 newState.removeChild (abTree, nullptr);
             }
         }
 
+        StateMigration::upgrade (newState);
         apvts.replaceState (newState);
     }
 }

@@ -216,44 +216,10 @@ private:
         if (! matchComputed)
             return;
 
-        auto& apvts = processor.getAPVTS();
-        auto& chain = processor.getProcessingChain();
-
-        // Find inactive bands and apply match results
         int applied = 0;
-        for (size_t i = 0; i < matchBands.size() && applied < (int) matchBands.size(); ++i)
-        {
-            // Find next inactive band
-            int bandIdx = -1;
-            for (int b = 0; b < Constants::kMaxBands; ++b)
-            {
-                auto* band = chain.getBand (b);
-                if (band != nullptr && ! band->isActive())
-                {
-                    bandIdx = b;
-                    break;
-                }
-            }
-
-            if (bandIdx < 0)
-                break;
-
-            // Set parameters via APVTS
-            auto setParam = [&apvts] (const juce::String& id, float value)
-            {
-                if (auto* param = apvts.getParameter (id))
-                    param->setValueNotifyingHost (param->convertTo0to1 (value));
-            };
-
-            juce::String prefix = "band" + juce::String (bandIdx) + "_";
-            setParam (prefix + "enabled", 1.0f);
-            setParam (prefix + "type", 0.0f); // Bell
-            setParam (prefix + "freq", matchBands[i].frequency);
-            setParam (prefix + "gain", matchBands[i].gain);
-            setParam (prefix + "q", matchBands[i].q);
-
-            ++applied;
-        }
+        for (const auto& band : matchBands)
+            if (processor.getBandEditor().add (band.frequency, band.gain, FilterType::Bell, band.q) >= 0)
+                ++applied;
 
         statusLabel.setText ("Applied " + juce::String (applied) + " match bands.",
                              juce::dontSendNotification);

@@ -11,6 +11,7 @@
 
 #include "PresetManager.h"
 #include "FactoryPresets.h"
+#include "StateMigration.h"
 #include "../parameters/ParameterIDs.h"
 #include "../utils/Constants.h"
 
@@ -132,22 +133,19 @@ void PresetManager::applyUserPresetFromFile (const juce::File& file)
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr) return;
 
-    // New wrapper format: extract ParameterState child
-    if (xml->getTagName() == "AdvancedEQPreset")
-    {
-        if (auto* paramXml = xml->getChildByName ("ParameterState"))
-        {
-            auto newState = juce::ValueTree::fromXml (*paramXml);
-            if (newState.isValid())
-                apvts.replaceState (newState);
-        }
-        return;
-    }
+    // The parameters are a child called ParameterState; the oldest files hold only them
+    const auto* paramXml = xml->getTagName() == "AdvancedEQPreset" ? xml->getChildByName ("ParameterState") : xml.get();
+    if (paramXml != nullptr)
+        applyState (juce::ValueTree::fromXml (*paramXml));
+}
 
-    // Legacy format: raw APVTS ValueTree
-    auto newState = juce::ValueTree::fromXml (*xml);
-    if (newState.isValid())
-        apvts.replaceState (newState);
+void PresetManager::applyState (juce::ValueTree newState)
+{
+    if (! newState.isValid())
+        return;
+
+    StateMigration::upgrade (newState);
+    apvts.replaceState (newState);
 }
 
 bool PresetManager::saveCurrentAsPreset (const juce::String& name, const juce::String& category)
@@ -161,6 +159,7 @@ bool PresetManager::saveCurrentAsPreset (const juce::String& name, const juce::S
     auto file = dir.getChildFile (safeName + ".xml");
 
     auto state = apvts.copyState();
+    StateMigration::stamp (state);
     auto paramXml = state.createXml();
     if (paramXml == nullptr) return false;
 
@@ -258,56 +257,31 @@ juce::String PresetManager::getCurrentPresetName() const
 
 void PresetManager::resetAllBands()
 {
-    for (int i = 0; i < Constants::kMaxBands; ++i)
-    {
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kActive)))
-            p->setValueNotifyingHost (0.0f);
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kType)))
-            p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kFrequency)))
-            p->setValueNotifyingHost (p->convertTo0to1 (1000.0f));
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kGain)))
-            p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kQ)))
-            p->setValueNotifyingHost (p->convertTo0to1 (1.0f));
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kSlope)))
-            p->setValueNotifyingHost (p->convertTo0to1 (1.0f));
-
-        if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kStereo)))
-            p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
-    }
+    for (auto* param : apvts.processor.getParameters())
+        if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (param))
+            if (p->getParameterID().startsWith ("band_") && ! juce::exactlyEqual (p->getValue(), p->getDefaultValue()))
+                p->setValueNotifyingHost (p->getDefaultValue());
 }
 
 void PresetManager::setBandFromPreset (const BandPreset& bp)
 {
-    int i = bp.bandIndex;
-    if (i < 0 || i >= Constants::kMaxBands) return;
+    if (bp.bandIndex < 0 || bp.bandIndex >= Constants::kMaxBands)
+        return;
 
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kActive)))
-        p->setValueNotifyingHost (1.0f);
+    auto set = [&] (const char* suffix, float value)
+    {
+        if (auto* p = apvts.getParameter (ParamIDs::bandParam (bp.bandIndex, suffix)))
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
 
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kType)))
-        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (bp.type)));
-
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kFrequency)))
-        p->setValueNotifyingHost (p->convertTo0to1 (bp.frequency));
-
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kGain)))
-        p->setValueNotifyingHost (p->convertTo0to1 (bp.gain));
-
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kQ)))
-        p->setValueNotifyingHost (p->convertTo0to1 (bp.q));
-
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kSlope)))
-        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (bp.slopeIndex)));
-
-    if (auto* p = apvts.getParameter (ParamIDs::bandParam (i, ParamIDs::kStereo)))
-        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (bp.stereoIndex)));
+    const bool cut = bp.type == FilterType::HighPass || bp.type == FilterType::LowPass;
+    set (ParamIDs::kType, (float) bp.type);
+    set (ParamIDs::kFrequency, bp.frequency);
+    set (ParamIDs::kGain, bp.gain);
+    set (ParamIDs::kQ, cut ? 1.0f : bp.q);     // the presets were made when cuts had no resonance
+    set (ParamIDs::kSlope, (float) (Slope::wasIgnoredBefore (bp.type) ? Slope::kDefault : Slope::fromLegacyIndex (bp.slopeIndex)));
+    set (ParamIDs::kStereo, (float) bp.stereoIndex);
+    set (ParamIDs::kActive, 1.0f);
 }
 
 bool PresetManager::exportPresetToJSON (int presetIndex, const juce::File& file)
@@ -323,7 +297,7 @@ bool PresetManager::exportPresetToJSON (int presetIndex, const juce::File& file)
 
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("format", "AdvancedEQ");
-    obj->setProperty ("version", 1);
+    obj->setProperty ("version", StateMigration::currentVersion);
     obj->setProperty ("name", preset.name);
     obj->setProperty ("category", preset.category);
 
@@ -375,15 +349,17 @@ bool PresetManager::importPresetFromJSON (const juce::File& file)
     if (paramsObj == nullptr)
         return false;
 
-    // Apply parameter values from JSON
+    // Same layout as a saved session, so that old files are brought up to date
+    juce::ValueTree newState (apvts.state.getType());
+    newState.setProperty ("stateVersion", (int) obj->getProperty ("version"), nullptr);
     for (auto& prop : paramsObj->getProperties())
     {
-        auto paramId = prop.name.toString();
-        auto value = (float) (double) prop.value;
-
-        if (auto* param = apvts.getParameter (paramId))
-            param->setValueNotifyingHost (param->convertTo0to1 (value));
+        juce::ValueTree param ("PARAM");
+        param.setProperty ("id", prop.name.toString(), nullptr);
+        param.setProperty ("value", (double) prop.value, nullptr);
+        newState.appendChild (param, nullptr);
     }
+    applyState (newState);
 
     // Save as user preset with the imported name and category
     return saveCurrentAsPreset (name, category);

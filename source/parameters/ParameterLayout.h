@@ -20,17 +20,15 @@
 /**
  * @brief Namespace providing the factory function that builds the complete APVTS parameter layout.
  *
- * The layout comprises 298 parameters total: 24 bands x 12 per-band parameters
- * plus 10 global parameters (output gain, pan, processing mode, oversampling,
- * auto-gain, analyzer on/pre/resolution/speed, and analog mode).
+ * 21 parameters for each of the 24 bands, plus the global ones. New
+ * parameters go at the end, so that hosts that count keep their automation.
  */
 namespace ParameterLayout
 {
     /**
      * @brief Creates the complete parameter layout for AudioProcessorValueTreeState construction.
      *
-     * Builds all 298 parameters (24 bands x 12 per-band + 10 global) with
-     * appropriate ranges, defaults, and string-from-value functions.
+     * Builds all parameters with appropriate ranges, defaults, and string-from-value functions.
      *
      * @return Complete parameter layout ready to be passed to the APVTS constructor.
      */

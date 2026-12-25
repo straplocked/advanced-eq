@@ -180,8 +180,8 @@ public:
     std::function<void (int)> onBandSelected;
 
     // Public accessors for editor keyboard shortcuts / toolbar
-    void copyBandToClipboard (int band);
-    void pasteBandFromClipboard (int band);
+    void copySelectedBands();
+    void pasteBands();
     void setSketchMode (bool active) { sketchMode = active; }
 
 private:
@@ -195,6 +195,14 @@ private:
     float displayMinDB = -30.0f;
     float displayMaxDB = 30.0f;
     void setDisplayRange (DisplayRange range);
+    void growRangeFor (float gainDb);
+
+    // Zoom of the frequency axis
+    GraphGestures::View view;
+    bool isScaleDrag = false;
+    GraphGestures::View viewAtDragStart;
+    void setView (GraphGestures::View newView);
+    bool isOnFrequencyScale (juce::Point<float> pos) const { return pos.y > (float) getHeight() - 18.0f; }
     float getGridStep() const;
     void drawRangeButtons (juce::Graphics& g);
     juce::Rectangle<float> getRangeButtonRect (int index) const;
@@ -235,15 +243,23 @@ private:
     {
         return { m.isShiftDown(), m.isAltDown(), m.isCommandDown() };
     }
-    float getParamValue (int band, const char* suffix) const;
-    void setParamValue (int band, const char* suffix, float value);
+    BandEditor& bands() const { return processor.getBandEditor(); }
+    float getParamValue (int band, const char* suffix) const { return bands().get (band, suffix); }
+    void setParamValue (int band, const char* suffix, float value) { bands().set (band, suffix, value); }
+    std::vector<int> getSelectedBands() const;
+    void selectBands (const std::vector<int>& toSelect);
+
+    /** Where a band's dot sits: at its gain times the gain scale. */
+    juce::Point<float> getDotPosition (int band) const;
+    float getGainScale() const;
+    bool isOnCompositeCurve (juce::Point<float> pos) const;
     void snapshotSelection();
     void beginDragGestures();
     void endDragGestures();
     void applyDrag (juce::Point<float> offset, const GraphGestures::Mods& mods);
     void applyDotClick (GraphGestures::DotClick action);
     void deleteSelectedBands();
-    int createBand (float freq, float gain, int filterType, bool dynamic);
+    int createBand (float freq, float gain, FilterType type, bool dynamic);
     void nudgeSelection (int dFreq, int dGain, int dQ, bool fine);
 
     // --- Value entry (double-click a dot) ---
@@ -290,6 +306,18 @@ private:
     // UI-side filters for lag-free magnitude computation (bypasses DSP-layer smoothing)
     std::array<CascadedFilter, Constants::kMaxBands> uiFilters;
 
+    // The curve of a band is only computed again when something changed
+    struct CurveState
+    {
+        BandParameters params;
+        float proportionalQ = 0.0f;
+        double sampleRate = 0.0;
+        GraphGestures::View view;
+        bool valid = false;
+    };
+    std::array<CurveState, Constants::kMaxBands> curveStates;
+    CascadedFilter movingFilter;    // a dynamic band as it is right now
+
     // Per-channel composite curves
     bool showPerChannelLR = false;
     bool showPerChannelMS = false;
@@ -316,8 +344,6 @@ private:
 
     // Interaction helpers
     int findBandAtPosition (juce::Point<float> pos) const;
-    int findFirstInactiveBand() const;
-    void activateBandAt (float freq, float gain);
     void showBandContextMenu (int band);
     void showEmptySpaceContextMenu (float freq, float gain);
 

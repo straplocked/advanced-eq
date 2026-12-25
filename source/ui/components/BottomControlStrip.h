@@ -11,6 +11,7 @@
 #include "../../parameters/ParameterIDs.h"
 #include "../../dsp/FilterTypes.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "SlopeControl.h"
 
 class BottomControlStrip : public juce::Component,
                            public juce::Timer
@@ -43,7 +44,7 @@ private:
 
     // Selectors
     juce::ComboBox typeSelector;
-    juce::ComboBox slopeSelector;
+    SlopeControl slopeSelector;
     juce::ComboBox stereoSelector;
 
     // Rotary knobs
@@ -59,6 +60,18 @@ private:
     // Dynamic EQ controls
     juce::TextButton dynEnableButton { "Dyn" };
     juce::TextButton soloButton { "S" };
+    juce::TextButton bypassButton { "Byp" };
+    juce::TextButton spectralButton { "Spectral" };
+    juce::TextButton autoThresholdButton { "Auto" };
+    juce::TextButton sidechainButton { "Ext SC" };
+
+    // The last part of the dynamics section: what triggers the band, or how
+    // fine the spectral mode works
+    juce::TextButton triggerButton { "Range" };
+    juce::TextButton spectralTiltButton { "Tilt" };
+    juce::Slider triggerLowSlider, triggerHighSlider, densitySlider;
+    juce::Label triggerLowLabel, triggerHighLabel, densityLabel;
+    juce::Label triggerLowTitleLabel, triggerHighTitleLabel, densityTitleLabel;
     juce::Slider dynThreshSlider;
     juce::Slider dynRangeSlider;
     juce::Slider dynAttackSlider;
@@ -84,6 +97,7 @@ private:
     juce::TextButton midiPCButton { "MIDI PC" };
     juce::ComboBox processModeSelector;
     juce::ComboBox lpQualitySelector;
+    juce::ComboBox oversamplingSelector;    // takes the place of the resolution without linear phase
 
     // Global tool attachments
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> phaseInvertAttachment;
@@ -91,22 +105,13 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> analyzerAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> processModeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lpQualityAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> oversamplingAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> midiPCAttachment;
 
-    // Band-specific attachments
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> slopeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> stereoAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> freqAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> qAttachment;
-
-    // Dynamic EQ attachments
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dynEnableAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dynThreshAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dynRangeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dynAttackAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dynReleaseAttachment;
+    // Attachments to the selected band; empty without one
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> bandComboAttachments;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> bandSliderAttachments;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> bandButtonAttachments;
 
     // MIDI Learn visual feedback
     bool wasLearning = false;
@@ -115,7 +120,10 @@ private:
     juce::TextButton midiMapButton { "MIDI" };
 
     void updateAttachments();
-    void updateSlopeEnabled();
+    void clearAttachments();
+
+    /** Shows, hides and dims what depends on the settings of the band. */
+    void updateDependentControls();
     void updateValueLabels();
     void setControlsVisible (bool visible);
 

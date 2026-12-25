@@ -8,13 +8,12 @@
 #include "PhaseFirEngine.h"
 
 /**
- * Natural phase EQ: minimum-phase FIR kernels (no added latency), built per
- * placement group so the result matches the zero-latency path's magnitude
- * *and* phase, including Left/Right/Mid/Side bands and surround channels.
- * Fixed 4096-tap kernels.
+ * Natural phase EQ: FIR kernels with the magnitude and the phase of the
+ * analog filters, up to the top of the spectrum, for a delay of
+ * PhaseFirEngine::kNaturalLatency samples.
  */
 class NaturalPhaseEngine : public PhaseFirEngine
 {
 public:
-    NaturalPhaseEngine() : PhaseFirEngine (Phase::Minimum) {}
+    NaturalPhaseEngine() : PhaseFirEngine (Phase::Natural) {}
 };

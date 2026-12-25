@@ -51,6 +51,7 @@ void SVFFilter::setFirstOrder (bool firstOrder)
 void SVFFilter::updateCoefficients()
 {
     double A = std::pow (10.0, gain / 40.0); // sqrt of linear gain
+    hasProto = false;
 
     // --- First-order (one-pole TPT) mode ---
     if (isFirstOrder)
@@ -110,7 +111,6 @@ void SVFFilter::updateCoefficients()
     }
 
     // --- Second-order (standard SVF) mode ---
-    hasProto = false;
     g = std::tan (kPi * frequency / currentSampleRate);
     k = 1.0 / q;
 
@@ -226,13 +226,89 @@ void SVFFilter::updateCoefficients()
     }
 }
 
+void SVFFilter::setSection (const Section& s)
+{
+    // Bilinear, warped so that the centre stays in place: the start value and
+    // the fallback when the matched design does not work out.
+    setSection (s, s, std::tan (kPi * std::min (s.centreHz, currentSampleRate * 0.49) / currentSampleRate)
+                          * (s.poleHz / s.centreHz));
+    if (s.matched)
+        applyMatchedDesign (s.n0, s.n1, s.n2, s.k, protoWp, 2.0 * kPi * s.centreHz / currentSampleRate, s.peak);
+}
+
+void SVFFilter::setSection (const Section& s, const Section& warped, double warpedG)
+{
+    if (isFirstOrder)
+    {
+        isFirstOrder = false;
+        reset();
+    }
+
+    g = warpedG;
+    k = warped.k;
+    a1 = 1.0 / (1.0 + g * (g + k));
+    a2 = g * a1;
+    a3 = g * a2;
+    m0 = warped.n2;
+    m1 = warped.n1 - warped.n2 * k;
+    m2 = warped.n0 - warped.n2;
+
+    protoN0 = s.n0; protoN1 = s.n1; protoN2 = s.n2; protoK = s.k;
+    protoWp = 2.0 * kPi * s.poleHz / currentSampleRate;
+    hasProto = true;
+}
+
+void SVFFilter::setFirstOrderSection (double n0, double n1, double poleHz)
+{
+    if (! isFirstOrder)
+    {
+        isFirstOrder = true;
+        reset();
+    }
+
+    const double wp = 2.0 * kPi * poleHz / currentSampleRate;
+    const double pole = std::exp (-wp);
+    const double x = kPi / wp;
+    const double atNyquist = std::sqrt ((n1 * n1 * x * x + n0 * n0) / (x * x + 1.0));
+
+    g = (1.0 - pole) / (1.0 + pole);
+    k = a1 = a2 = a3 = m1 = 0.0;
+    m0 = n1 < 0.0 ? -atNyquist : atNyquist;
+    m2 = n0 - m0;
+
+    protoN0 = n0; protoN1 = n1; protoWp = wp;
+    hasProto = true;
+}
+
+void SVFFilter::copyCoefficientsFrom (const SVFFilter& other)
+{
+    auto copy = other;
+    copy.ic1eq = isFirstOrder == other.isFirstOrder ? ic1eq : 0.0;
+    copy.ic2eq = isFirstOrder == other.isFirstOrder ? ic2eq : 0.0;
+    *this = copy;
+}
+
+std::complex<double> SVFFilter::getAnalogResponse (double freq) const
+{
+    if (! hasProto)
+        return getResponse (freq);
+
+    const std::complex<double> s (0.0, 2.0 * kPi * freq / currentSampleRate / protoWp);
+    if (isFirstOrder)
+        return (protoN1 * s + protoN0) / (s + 1.0);
+    return ((protoN2 * s + protoN1) * s + protoN0) / ((s + protoK) * s + 1.0);
+}
+
 bool SVFFilter::applyMatchedDesign (double n0, double n1, double n2, double kk, double wp, double wm, bool peak)
 {
     protoN0 = n0; protoN1 = n1; protoN2 = n2; protoK = kk; protoWp = wp;
     hasProto = true;
 
-    if (! (wp > 0.0) || ! (kk > 0.0) || ! (n0 > 0.0) || ! (n2 > 0.0) || wm <= 0.0 || wm >= kPi)
+    if (! (wp > 0.0) || ! (kk > 0.0) || wm <= 0.0 || wm >= kPi)
         return false;
+
+    // Cuts and band passes have no zeros to swap with the poles
+    const bool hasBothEnds = n0 > 0.0 && n2 > 0.0;
 
     // The exact pole mapping needs the poles below Nyquist. If the zeros sit
     // lower than the poles (e.g. a high-shelf boost, whose poles are at
@@ -240,9 +316,9 @@ bool SVFFilter::applyMatchedDesign (double n0, double n1, double n2, double kk, 
     // and invert the digital result.
     // Likewise for a bell cut, whose zeros are sharper than its poles:
     // design the (boost) inverse so the sharp pair is the exactly mapped one.
-    const double zeroFreq = wp * std::sqrt (n0 / n2);
-    const bool invert = zeroFreq < wp * (1.0 - 1.0e-12)
-                        || (std::abs (zeroFreq - wp) <= wp * 1.0e-12 && n1 / std::sqrt (n0 * n2) < kk);
+    const double zeroFreq = hasBothEnds ? wp * std::sqrt (n0 / n2) : wp;
+    const bool invert = hasBothEnds && (zeroFreq < wp * (1.0 - 1.0e-12)
+                        || (std::abs (zeroFreq - wp) <= wp * 1.0e-12 && n1 / std::sqrt (n0 * n2) < kk));
     double pn0 = n0, pn1 = n1, pn2 = n2, pk = kk, pwp = wp;
     if (invert)
     {
@@ -277,7 +353,10 @@ bool SVFFilter::applyMatchedDesign (double n0, double n1, double n2, double kk, 
     if (zeta <= 1.0)
         da1 = -2.0 * std::exp (-zeta * pwp) * std::cos (std::sqrt (1.0 - zeta * zeta) * pwp);
     else
-        da1 = -2.0 * std::exp (-zeta * pwp) * std::cosh (std::sqrt (zeta * zeta - 1.0) * pwp);
+    {
+        const double root = std::sqrt (zeta * zeta - 1.0);
+        da1 = -std::exp (-pwp / (zeta + root)) - std::exp (-(zeta + root) * pwp);
+    }
     const double da2 = std::exp (-2.0 * zeta * pwp);
 
     // |D|^2 = A0 phi0 + A1 phi1 + A2 phi2, phi1 = sin^2(w/2), phi0 = 1-phi1, phi2 = 4 phi0 phi1
@@ -309,12 +388,20 @@ bool SVFFilter::applyMatchedDesign (double n0, double n1, double n2, double kk, 
     const double sb0 = std::sqrt (B0), sb1 = std::sqrt (B1);
     const double W = 0.5 * (sb0 + sb1);
     const double disc = W * W + B2;
-    if (disc < 0.0)
+    if (disc < 0.0 && ! (pn0 <= 0.0 && pn1 <= 0.0))
         return false;
 
-    double nb0 = 0.5 * (W + std::sqrt (disc));
+    double nb0 = 0.5 * (W + std::sqrt (std::max (0.0, disc)));
     double nb1 = 0.5 * (sb0 - sb1);
     double nb2 = W - nb0;
+
+    if (pn0 <= 0.0 && pn1 <= 0.0)
+    {
+        // High pass: both zeros at DC, exact at the match frequency
+        nb0 = std::sqrt (analogMag2 (wm) * Dm) / (4.0 * p1);
+        nb1 = -2.0 * nb0;
+        nb2 = nb0;
+    }
     double ba1 = da1, ba2 = da2;
 
     if (invert)
