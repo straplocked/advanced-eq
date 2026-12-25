@@ -28,7 +28,7 @@
  *     bands are applied, and the buffer is decoded back to L/R.
  *
  * When analog mode is enabled, the chain also applies:
- *   - Per-band soft saturation (delegated to EqBand::setAnalogMode).
+ *   - Per-band soft saturation (see setCharacterMode).
  *   - Inter-channel crosstalk at approximately -54 dB to emulate analog
  *     channel bleed.
  *   - A pink-weighted noise floor injected at approximately -100 dBFS to
@@ -98,6 +98,28 @@ public:
      */
     void process (juce::AudioBuffer<float>& buffer);
 
+    /** The settings that change the delay (or restart the whole path). They
+        only change while the output is faded out, so they never click. */
+    struct Structure
+    {
+        int processingMode = 0;
+        int oversampling = 0;       // zero latency mode only
+        int linearPhaseQuality = 0; // linear phase mode only
+        juce::uint32 delayedBands = 0;  // one bit per band that adds delay (spectral)
+        bool operator== (const Structure&) const = default;
+    };
+
+    /** Audio thread. Asks to use these settings. Returns true when all
+        parameters may be updated now; then call structureApplied(). Returns
+        false while the output is still fading: keep the old parameters. */
+    bool requestStructure (const Structure& wanted);
+    void structureApplied();
+
+    /** Samples until a fade-out ends, so the caller can split its block there
+        and call requestStructure() again (a large number when not fading out). */
+    int samplesUntilSilent() const;
+    bool isWaitingForStructure() const { return switchFade == SwitchFade::silent; }
+
     /** Sidechain bus for the next process() call (same length as its
         buffer), or nullptr when the host has no sidechain connected. Bands
         whose sidechain source is External key their dynamics from it;
@@ -165,17 +187,6 @@ public:
         (not the real-time audio thread). */
     void updatePhaseKernelsNow();
 
-    /**
-     * @brief Enable or disable analog-mode processing globally.
-     *
-     * When enabled, activates per-band saturation, inter-channel crosstalk
-     * (approximately -54 dB), and a pink noise floor (approximately -100 dBFS)
-     * to emulate the character of analog equalizer hardware.
-     *
-     * @param enabled  True to enable analog mode.
-     */
-    void setAnalogMode (bool enabled);
-
     /** Set character mode: 0=Clean, 1=Smooth, 2=Vintage, 3=Aggressive */
     void setCharacterMode (int mode);
 
@@ -226,6 +237,13 @@ public:
      */
     int getLatencyInSamples() const;
 
+    /** Upper bound of getLatencyInSamples(): every band spectral, on top of
+        the longest linear-phase kernel. */
+    static constexpr int getMaxLatencyInSamples()
+    {
+        return Constants::kMaxBands * SpectralDynamicsProcessor::kFftSize + PhaseFirEngine::kMaxKernelSize / 2;
+    }
+
     /** Linear/natural phase engines (exposed for tests). */
     LinearPhaseEngine& getLinearPhaseEngine() { return linearPhaseEngine; }
     NaturalPhaseEngine& getNaturalPhaseEngine() { return naturalPhaseEngine; }
@@ -240,9 +258,22 @@ private:
         signal the bands see). Returns the number of samples available. */
     void prepareSidechain (int numSamplesAtBandRate);
     void applyOutputGain (juce::AudioBuffer<float>& buffer);
+    void applySwitchFade (juce::AudioBuffer<float>& buffer);
+
+    enum class SwitchFade { none, out, silent, in };
+    SwitchFade switchFade = SwitchFade::none;
+    Structure structure;
+    float switchGain = 1.0f;
+    float switchStep = 0.004f;
+    int switchHoldSamples = 0;
+    bool processedSinceReset = false;
+    bool restartBands = true;   // no per-band fades in the next block
     void applyOversamplingRate();
     int effectiveOversamplingIndex() const { return currentProcessingMode == 0 ? requestedOversamplingIndex : 0; }
+    void updateCharacterMode (bool jump);
+    float characterMixAt (int sample) const;
     void applyCharacter (juce::AudioBuffer<float>& buffer);
+    void applyCrosstalkAndNoise (juce::AudioBuffer<float>& buffer);
     float computeAutoGainFromTargets() const;
 
     /** Composite magnitude of the *target* parameters (not the smoothed or
@@ -278,8 +309,8 @@ private:
     int numChannels = 2;
 
     // Character mode state (0=Clean, 1=Smooth, 2=Vintage, 3=Aggressive)
-    int characterMode = 0;
-    bool analogMode = false;
+    int characterMode = 0;      // being processed; follows targetCharacterMode after a fade
+    float characterMix = 1.0f;  // fades out around a change of characterMode
     juce::Random noiseRng;
     float pinkState[2] = { 0.0f, 0.0f };
 

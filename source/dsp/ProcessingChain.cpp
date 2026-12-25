@@ -12,6 +12,7 @@
 #include "ProcessingChain.h"
 #include "MidSideProcessor.h"
 #include "../utils/MathUtils.h"
+#include <limits>
 
 void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
 {
@@ -23,6 +24,12 @@ void ProcessingChain::prepare (double sr, int maxBlock, int numCh)
         band.prepare (sr, maxBlock);
 
     outputGain.reset (sr, 0.02); // 20ms smoothing
+
+    switchStep = (float) (1.0 / (0.005 * sr));
+    switchFade = SwitchFade::none;
+    switchGain = 1.0f;
+    processedSinceReset = false;
+    restartBands = true;
 
     // Pre-create oversampling objects (2x and 4x)
     oversampler2x = std::make_unique<juce::dsp::Oversampling<float>> (
@@ -87,6 +94,83 @@ void ProcessingChain::reset()
     if (scOversampler2x) scOversampler2x->reset();
     if (scOversampler4x) scOversampler4x->reset();
     scDelay.clear();
+
+    switchFade = SwitchFade::none;
+    switchGain = 1.0f;
+    processedSinceReset = false;
+    restartBands = true;
+}
+
+bool ProcessingChain::requestStructure (const Structure& wanted)
+{
+    if (! processedSinceReset)
+    {
+        structure = wanted;     // nothing played yet: no fade
+        return true;
+    }
+
+    if (switchFade == SwitchFade::silent)
+    {
+        structure = wanted;
+        return true;
+    }
+
+    if (wanted == structure)
+        return true;
+
+    if (switchFade == SwitchFade::none)
+        switchFade = SwitchFade::out;
+    return false;
+}
+
+void ProcessingChain::structureApplied()
+{
+    if (switchFade != SwitchFade::silent)
+        return;
+
+    // Start the new path empty, and stay silent until it delivers audio.
+    restartBands = true;
+    if (currentProcessingMode == 1)
+        naturalPhaseEngine.reset();
+    else if (currentProcessingMode == 2)
+        linearPhaseEngine.reset();
+    if (oversampler2x) oversampler2x->reset();
+    if (oversampler4x) oversampler4x->reset();
+    if (scOversampler2x) scOversampler2x->reset();
+    if (scOversampler4x) scOversampler4x->reset();
+
+    switchHoldSamples = getLatencyInSamples();
+    switchFade = SwitchFade::in;
+}
+
+int ProcessingChain::samplesUntilSilent() const
+{
+    return switchFade == SwitchFade::out ? juce::jmax (1, (int) std::ceil (switchGain / switchStep))
+                                         : std::numeric_limits<int>::max();
+}
+
+void ProcessingChain::applySwitchFade (juce::AudioBuffer<float>& buffer)
+{
+    if (switchFade == SwitchFade::none)
+        return;
+
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        if (switchFade == SwitchFade::out)
+            switchGain = juce::jmax (0.0f, switchGain - switchStep);
+        else if (switchFade == SwitchFade::in && switchHoldSamples > 0)
+            --switchHoldSamples;
+        else if (switchFade == SwitchFade::in)
+            switchGain = juce::jmin (1.0f, switchGain + switchStep);
+
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.getWritePointer (ch)[i] *= switchGain;
+    }
+
+    if (switchFade == SwitchFade::out && switchGain <= 0.0f)
+        switchFade = SwitchFade::silent;
+    else if (switchFade == SwitchFade::in && switchGain >= 1.0f)
+        switchFade = SwitchFade::none;
 }
 
 void ProcessingChain::prepareSidechain (int numSamplesAtBandRate)
@@ -341,10 +425,14 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
     int numSamples = buffer.getNumSamples();
     bool isStereo = buffer.getNumChannels() >= 2;
 
-    auto runs = [dynamicOnly] (const EqBand& band, StereoPlacement placement)
+    for (auto& band : bands)
+        band.beginBlock (! dynamicOnly || band.isDynamicBand(), buffer.getNumChannels(), restartBands);
+    const bool restarted = restartBands;
+    restartBands = false;
+
+    auto runs = [] (const EqBand& band, StereoPlacement placement)
     {
-        return band.isActive() && band.getStereoPlacement() == placement
-               && (! dynamicOnly || band.isDynamicBand());
+        return band.isRunning() && band.getRunningPlacement() == placement;
     };
 
     // External sidechain keys (L, R, mid, side at the band rate)
@@ -438,47 +526,69 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
         }
     }
 
-    // Character saturation (Smooth / Vintage / Aggressive), once per chain
+    // Character (Smooth / Vintage / Aggressive), once per chain
+    updateCharacterMode (restarted);
     if (characterMode >= 1)
+    {
         applyCharacter (buffer);
-
-    // Crosstalk + noise floor (Vintage and Aggressive modes)
-    if (characterMode >= 2 && isStereo)
-    {
-        float* dataL = buffer.getWritePointer (0);
-        float* dataR = buffer.getWritePointer (1);
-
-        // Aggressive: stronger crosstalk and noise than Vintage
-        float crosstalk = (characterMode == 3) ? 0.006f : 0.002f; // ~-44 dB vs ~-54 dB
-        float noiseLevel = (characterMode == 3) ? 3e-5f : 1e-5f;  // ~-90 dBFS vs ~-100 dBFS
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            // Channel crosstalk
-            float l = dataL[i];
-            float r = dataR[i];
-            dataL[i] = l + crosstalk * r;
-            dataR[i] = r + crosstalk * l;
-
-            // Pink-ish noise floor (one-pole filtered white noise per channel)
-            float whiteL = noiseRng.nextFloat() * 2.0f - 1.0f;
-            float whiteR = noiseRng.nextFloat() * 2.0f - 1.0f;
-            pinkState[0] = 0.99f * pinkState[0] + 0.01f * whiteL;
-            pinkState[1] = 0.99f * pinkState[1] + 0.01f * whiteR;
-            dataL[i] += pinkState[0] * noiseLevel;
-            dataR[i] += pinkState[1] * noiseLevel;
-        }
+        if (characterMode >= 2)
+            applyCrosstalkAndNoise (buffer);
+        characterMix = characterMixAt (buffer.getNumSamples() - 1);
     }
-    else if (characterMode >= 2 && ! isStereo)
-    {
-        float* data = buffer.getWritePointer (0);
-        float noiseLevel = (characterMode == 3) ? 3e-5f : 1e-5f;
+}
 
-        for (int i = 0; i < numSamples; ++i)
+void ProcessingChain::updateCharacterMode (bool jump)
+{
+    if (jump)
+        characterMix = 0.0f;
+
+    // The old mode fades out before the new one fades in
+    if (characterMode == targetCharacterMode || (characterMode != 0 && characterMix > 0.0f))
+    {
+        if (jump)
+            characterMix = 1.0f;
+        return;
+    }
+
+    characterMode = targetCharacterMode;
+    characterMix = jump ? 1.0f : 0.0f;
+    dcX.fill (0.0f);
+    dcY.fill (0.0f);
+}
+
+float ProcessingChain::characterMixAt (int sample) const
+{
+    const float step = (float) (100.0 / (sampleRate * (double) (1 << currentOversamplingIndex)));   // 10 ms
+    const float direction = characterMode == targetCharacterMode ? 1.0f : -1.0f;
+    return juce::jlimit (0.0f, 1.0f, characterMix + direction * step * (float) (sample + 1));
+}
+
+void ProcessingChain::applyCrosstalkAndNoise (juce::AudioBuffer<float>& buffer)
+{
+    // Aggressive: stronger crosstalk and noise than Vintage
+    const float crosstalk = (characterMode == 3) ? 0.006f : 0.002f; // ~-44 dB vs ~-54 dB
+    const float noiseLevel = (characterMode == 3) ? 3e-5f : 1e-5f;  // ~-90 dBFS vs ~-100 dBFS
+    const int numCh = juce::jmin (buffer.getNumChannels(), 2);
+    float* const* data = buffer.getArrayOfWritePointers();
+
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        const float mix = characterMixAt (i);
+
+        if (numCh == 2)
         {
-            float white = noiseRng.nextFloat() * 2.0f - 1.0f;
-            pinkState[0] = 0.99f * pinkState[0] + 0.01f * white;
-            data[i] += pinkState[0] * noiseLevel;
+            const float l = data[0][i];
+            const float r = data[1][i];
+            data[0][i] = l + mix * crosstalk * r;
+            data[1][i] = r + mix * crosstalk * l;
+        }
+
+        // Pink-ish noise floor (one-pole filtered white noise per channel)
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            const float white = noiseRng.nextFloat() * 2.0f - 1.0f;
+            pinkState[ch] = 0.99f * pinkState[ch] + 0.01f * white;
+            data[ch][i] += mix * pinkState[ch] * noiseLevel;
         }
     }
 }
@@ -517,7 +627,7 @@ void ProcessingChain::applyCharacter (juce::AudioBuffer<float>& buffer)
             const float y = shaped - x1 + dcCoeff * y1;
             x1 = shaped;
             y1 = y;
-            data[i] = y;
+            data[i] = x + characterMixAt (i) * (y - x);
         }
 
         dcX[(size_t) ch] = x1;
@@ -550,6 +660,8 @@ void ProcessingChain::applyOutputGain (juce::AudioBuffer<float>& buffer)
 
 void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
 {
+    processedSinceReset = true;
+
     // Linear/Natural phase: the static bands are one FIR stage (per
     // placement path, see PhaseFirEngine); dynamic/spectral bands, solo and
     // character then run on its output, so all band features work in every
@@ -564,6 +676,7 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
         prepareSidechain (buffer.getNumSamples());
         processBands (buffer, true);
         applyOutputGain (buffer);
+        applySwitchFade (buffer);
         return;
     }
 
@@ -600,6 +713,7 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
 
     // Output gain (always at original sample rate, after downsampling)
     applyOutputGain (buffer);
+    applySwitchFade (buffer);
 }
 
 void ProcessingChain::updateBand (int bandIndex, const BandParameters& params)
@@ -639,25 +753,14 @@ void ProcessingChain::setOutputGain (float gainDB)
     outputGain.setTargetValue (MathUtils::dbToGain (gainDB));
 }
 
-void ProcessingChain::setAnalogMode (bool enabled)
-{
-    analogMode = enabled;
-    for (auto& band : bands)
-        band.setAnalogMode (enabled);
-}
-
 void ProcessingChain::setCharacterMode (int mode)
 {
     mode = juce::jlimit (0, 3, mode);
-    if (mode == characterMode)
+    if (mode == targetCharacterMode)
         return;
 
-    characterMode = mode;
-    analogMode = (mode >= 1); // Smooth, Vintage, Aggressive enable analog-style processing
-    targetCharacterMode = mode;
-    responseDirty = true;   // proportional Q changes the FIR kernels
-    dcX.fill (0.0f);
-    dcY.fill (0.0f);
+    targetCharacterMode = mode;     // picked up by updateCharacterMode()
+    responseDirty = true;           // proportional Q changes the FIR kernels
 
     for (auto& band : bands)
         band.setCharacterMode (mode);

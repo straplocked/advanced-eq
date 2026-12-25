@@ -13,10 +13,17 @@ void EqBand::prepare (double sr, int maxBlockSize)
 
     for (auto& f : filters)
         f.prepare (sr);
+    for (auto& f : oldFilters)
+        f.prepare (sr);
+
+    fadeStep = (float) (1.0 / (kFadeSeconds * sr));
+    typeFade = 1.0f;
+    running = false;
 
     smoothedFreq.reset (sr, 0.02);  // 20ms smoothing
     smoothedGain.reset (sr, 0.02);
     smoothedQ.reset (sr, 0.02);
+    proportionalQ.reset (sr, 0.02);
 
     for (auto& e : envFollowers)
         e.prepare (sr);
@@ -72,10 +79,16 @@ void EqBand::setProcessingRate (double sr)
 
     for (auto& f : filters)
         f.prepare (sr);
+    for (auto& f : oldFilters)
+        f.prepare (sr);
+
+    fadeStep = (float) (1.0 / (kFadeSeconds * sr));
+    typeFade = 1.0f;
 
     smoothedFreq.reset (sr, 0.02);
     smoothedGain.reset (sr, 0.02);
     smoothedQ.reset (sr, 0.02);
+    proportionalQ.reset (sr, 0.02);
 
     for (auto& e : envFollowers)
         e.prepare (sr);
@@ -93,7 +106,7 @@ void EqBand::setProcessingRate (double sr)
     if (active)
         for (auto& f : filters)
             f.setParameters (filterType, smoothedFreq.getCurrentValue(), smoothedQ.getCurrentValue(),
-                             smoothedGain.getCurrentValue(), currentParams.slopeDBPerOct);
+                             smoothedGain.getCurrentValue(), slope);
 }
 
 void EqBand::reset()
@@ -108,17 +121,18 @@ void EqBand::reset()
         d.reset();
     for (auto& sp : spectralProcs)
         sp.reset();
-}
-
-void EqBand::setAnalogMode (bool enabled)
-{
-    analogMode = enabled;
+    typeFade = 1.0f;
+    running = false;
 }
 
 void EqBand::setCharacterMode (int mode)
 {
-    characterMode = mode;
-    analogMode = (mode >= 1);
+    // Proportional Q: bells tighten as their gain increases, like analog EQs
+    const float amount = mode == 0 ? 0.0f : mode == 3 ? 0.7f : 0.4f;
+    if (running)
+        proportionalQ.setTargetValue (amount);
+    else
+        proportionalQ.setCurrentAndTargetValue (amount);
 }
 
 void EqBand::setSpectralDynamics (bool enabled, float threshold, float range, float ratio)
@@ -136,30 +150,54 @@ void EqBand::setSpectralDynamics (bool enabled, float threshold, float range, fl
     }
 }
 
+void EqBand::adoptParameters()
+{
+    filterType = currentParams.type;
+    slope = currentParams.slopeDBPerOct;
+    stereoPlacement = currentParams.stereoPlacement;
+    smoothedFreq.setCurrentAndTargetValue (currentParams.frequency);
+    smoothedGain.setCurrentAndTargetValue (currentParams.gain);
+    smoothedQ.setCurrentAndTargetValue (currentParams.q);
+    proportionalQ.setCurrentAndTargetValue (proportionalQ.getTargetValue());
+}
+
+void EqBand::configureFilters()
+{
+    const float freq = smoothedFreq.getCurrentValue();
+    const float gain = smoothedGain.getCurrentValue();
+    float q = smoothedQ.getCurrentValue();
+
+    if (filterType == FilterType::Bell)
+        q *= 1.0f + proportionalQ.getCurrentValue() * std::abs (gain) / 30.0f;
+
+    for (auto& f : filters)
+        f.setParameters (filterType, freq, q, gain, slope);
+}
+
+void EqBand::startDynamics()
+{
+    // Old levels would make the gain jump
+    for (auto& e : envFollowers)
+        e.reset();
+    for (auto& d : dynamicProcs)
+        d.reset();
+    for (auto& d : detectors)
+        d.reset();
+}
+
 void EqBand::updateParameters (const BandParameters& params)
 {
-    // Reset filters when stereo placement changes to prevent clicks from stale state
-    if (params.stereoPlacement != stereoPlacement && active)
-        reset();
-
-    // Band switched on: start from clean filter state at the new settings
-    // instead of stale state from when it was last active and a 20 ms sweep
-    // from old smoothed values (e.g. 1 kHz default -> new frequency).
-    if (params.active && ! active)
-    {
-        reset();
-        smoothedFreq.setCurrentAndTargetValue (params.frequency);
-        smoothedGain.setCurrentAndTargetValue (params.gain);
-        smoothedQ.setCurrentAndTargetValue (params.q);
-    }
-
     currentParams = params;
     active = params.active;
-    filterType = params.type;
-    stereoPlacement = params.stereoPlacement;
 
-    // Dynamic EQ parameters
-    dynamicEnabled = params.dynamicEnabled;
+    if (params.dynamicEnabled != dynamicEnabled)
+    {
+        if (params.dynamicEnabled && ! dynamicReleasing)
+            startDynamics();
+        dynamicReleasing = ! params.dynamicEnabled && running;
+        dynamicEnabled = params.dynamicEnabled;
+    }
+
     if (dynamicEnabled)
     {
         configureDetector (params);
@@ -177,208 +215,181 @@ void EqBand::updateParameters (const BandParameters& params)
         }
     }
 
-    if (! active)
+    if (! running)
+    {
+        // Not audible: take the settings as they are (the display reads the filters)
+        if (active)
+        {
+            adoptParameters();
+            configureFilters();
+        }
         return;
+    }
+
+    if (! active)
+        return;     // fading out with the settings it had
+
+    // A new type or slope crossfades from the old filter. A change during a
+    // crossfade waits for the next block after it.
+    if ((params.type != filterType || params.slopeDBPerOct != slope) && typeFade >= 1.0f)
+    {
+        for (int ch = 0; ch < numChannelsInUse; ++ch)
+            oldFilters[(size_t) ch] = filters[(size_t) ch];
+        typeFade = 0.0f;
+        filterType = params.type;
+        slope = params.slopeDBPerOct;
+    }
 
     smoothedFreq.setTargetValue (params.frequency);
     smoothedGain.setTargetValue (params.gain);
     smoothedQ.setTargetValue (params.q);
+    configureFilters();
+}
 
-    // Update filters with current (possibly smoothed) values
-    float freq = smoothedFreq.getCurrentValue();
-    float gain = smoothedGain.getCurrentValue();
-    float q = smoothedQ.getCurrentValue();
+void EqBand::beginBlock (bool included, int channels, bool jump)
+{
+    numChannelsInUse = juce::jlimit (1, kMaxChannels, channels);
+    const bool wanted = active && included;
 
-    // Proportional Q: bell filters tighten as gain increases (analog behavior)
-    // Aggressive mode uses stronger tightening factor
-    if (analogMode && params.type == FilterType::Bell)
+    if (running && ! jump)
     {
-        float qFactor = (characterMode == 3) ? 0.7f : 0.4f;
-        q *= (1.0f + qFactor * std::abs (gain) / 30.0f);
+        presenceTarget = (wanted && stereoPlacement == currentParams.stereoPlacement) ? 1.0f : 0.0f;
+        if (presence > 0.0f || presenceTarget > 0.0f)
+            return;
     }
 
-    for (auto& f : filters)
-        f.setParameters (params.type, freq, q, gain, params.slopeDBPerOct);
+    running = wanted;
+    if (! wanted)
+        return;
 
-    needsUpdate = false;
+    // Start from clean filters at the current settings
+    adoptParameters();
+    configureFilters();
+    for (int ch = 0; ch < numChannelsInUse; ++ch)
+    {
+        filters[(size_t) ch].reset();
+        if (spectralEnabled)
+            spectralProcs[(size_t) ch].reset();
+    }
+    startDynamics();
+    dynamicReleasing = false;
+    typeFade = 1.0f;
+    presenceTarget = 1.0f;
+    presence = jump ? 1.0f : 0.0f;
 }
 
 void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
 {
-    if (! active)
+    if (! running)
         return;
+
+    const int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
 
     // Spectral dynamics: STFT per-bin dynamics confined to the band's
     // region, followed by the band's normal (static) filter. Previously
     // this replaced the band filter entirely and compressed every bin.
     if (spectralEnabled)
-    {
-        int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
         for (int ch = 0; ch < numChannels; ++ch)
             spectralProcs[(size_t) ch].process (buffer.getWritePointer (ch), numSamples);
-    }
 
-    bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing();
-
-    int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
-
-    // Dynamic EQ: per-sample processing when enabled
     // External sidechain: detector channel per main channel
     const bool external = currentParams.externalSidechain && sidechainChannels != nullptr
                           && numSidechainChannels > 0;
-    const float* keyChannels[kMaxChannels] = {};
+    const float* keys[kMaxChannels] = {};
     for (int ch = 0; ch < numChannels; ++ch)
-        keyChannels[ch] = external ? sidechainChannels[juce::jmin (ch, numSidechainChannels - 1)]
-                                   : buffer.getReadPointer (ch);
+        keys[ch] = external ? sidechainChannels[juce::jmin (ch, numSidechainChannels - 1)]
+                            : buffer.getReadPointer (ch);
 
-    if (dynamicEnabled || isSmoothing)
-    {
-        for (int i = 0; i < numSamples; ++i)
-        {
-            // Recompute coefficients every kCoeffUpdateInterval samples
-            // (tan/pow per section per channel was done every sample).
-            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
-            float freq = smoothedFreq.getNextValue();
-            float gain = smoothedGain.getNextValue();
-            float q = smoothedQ.getNextValue();
-
-            if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
-
-            // Dynamic gain modulation
-            if (dynamicEnabled)
-            {
-                // Average envelope across all channels
-                float dynGainSum = 0.0f;
-                for (int ch = 0; ch < numChannels; ++ch)
-                {
-                    float env = envFollowers[ch].processSample (detectorInput (ch, keyChannels[ch][i]));
-                    dynGainSum += dynamicProcs[ch].computeGainDB (env);
-                }
-                float dynGainAvg = dynGainSum / (float) numChannels;
-                float modulatedGain = gain + dynGainAvg;
-
-                for (int ch = 0; ch < numChannels; ++ch)
-                    if (updateCoeffs) filters[ch].setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
-
-                dynamicGainReduction.store (dynGainAvg, std::memory_order_relaxed);
-            }
-            else
-            {
-                for (int ch = 0; ch < numChannels; ++ch)
-                    if (updateCoeffs) filters[ch].setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
-            }
-
-            for (int ch = 0; ch < numChannels; ++ch)
-            {
-                float* data = buffer.getWritePointer (ch);
-                data[i] = filters[ch].processSample (data[i]);
-            }
-        }
-    }
-    else
-    {
-        // Block processing (more efficient when parameters are stable)
-        for (int ch = 0; ch < numChannels; ++ch)
-            filters[ch].process (buffer.getWritePointer (ch), numSamples);
-    }
-
+    run (buffer.getArrayOfWritePointers(), keys, numChannels, numSamples);
 }
 
 void EqBand::processSingleChannel (float* channelData, int numSamples, const float* sidechain)
 {
-    if (! active)
+    if (! running)
         return;
 
     const float* key = (currentParams.externalSidechain && sidechain != nullptr) ? sidechain : channelData;
-
-    bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing();
-
-    if (dynamicEnabled || isSmoothing)
-    {
-        for (int i = 0; i < numSamples; ++i)
-        {
-            // Recompute coefficients every kCoeffUpdateInterval samples
-            // (tan/pow per section per channel was done every sample).
-            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
-            float freq = smoothedFreq.getNextValue();
-            float gain = smoothedGain.getNextValue();
-            float q = smoothedQ.getNextValue();
-
-            if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
-
-            if (dynamicEnabled)
-            {
-                float env = envFollowerL.processSample (detectorInput (0, key[i]));
-                float dynGain = dynamicProcL.computeGainDB (env);
-                float modulatedGain = gain + dynGain;
-
-                if (updateCoeffs) filterL.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
-                dynamicGainReduction.store (dynGain, std::memory_order_relaxed);
-            }
-            else
-            {
-                if (updateCoeffs) filterL.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
-            }
-
-            channelData[i] = filterL.processSample (channelData[i]);
-        }
-    }
-    else
-    {
-        filterL.process (channelData, numSamples);
-    }
-
+    run (&channelData, &key, 1, numSamples);
 }
 
-void EqBand::processChannel (float* channelData, int numSamples, int channelIndex)
+void EqBand::run (float* const* data, const float* const* keys, int numChannels, int numSamples)
 {
-    if (! active || channelIndex < 0 || channelIndex >= kMaxChannels)
-        return;
+    const bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing()
+                          || proportionalQ.isSmoothing();
+    const bool dynamic = dynamicEnabled || dynamicReleasing;
+    const bool isFading = typeFade < 1.0f || presence != 1.0f || presenceTarget != 1.0f;
 
-    auto& filter = filters[channelIndex];
-
-    bool isSmoothing = smoothedFreq.isSmoothing() || smoothedGain.isSmoothing() || smoothedQ.isSmoothing();
-
-    if (dynamicEnabled || isSmoothing)
+    if (! dynamic && ! isSmoothing && ! isFading)
     {
-        auto& envFollower = envFollowers[channelIndex];
-        auto& dynamicProc = dynamicProcs[channelIndex];
+        // Block processing (more efficient when parameters are stable)
+        for (int ch = 0; ch < numChannels; ++ch)
+            filters[(size_t) ch].process (data[ch], numSamples);
+        return;
+    }
 
-        for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float freq = smoothedFreq.getNextValue();
+        float gain = smoothedGain.getNextValue();
+        float q = smoothedQ.getNextValue();
+
+        const float tightening = proportionalQ.getNextValue();
+        if (filterType == FilterType::Bell)
+            q *= 1.0f + tightening * std::abs (gain) / 30.0f;
+
+        // Dynamic gain modulation, averaged across the channels
+        if (dynamic)
         {
-            // Recompute coefficients every kCoeffUpdateInterval samples
-            // (tan/pow per section per channel was done every sample).
-            const bool updateCoeffs = (i % kCoeffUpdateInterval) == 0;
-            float freq = smoothedFreq.getNextValue();
-            float gain = smoothedGain.getNextValue();
-            float q = smoothedQ.getNextValue();
-
-            if (analogMode && filterType == FilterType::Bell)
-                q *= (1.0f + ((characterMode == 3) ? 0.7f : 0.4f) * std::abs (gain) / 30.0f);
-
-            if (dynamicEnabled)
+            float sum = 0.0f;
+            for (int ch = 0; ch < numChannels; ++ch)
             {
-                float env = envFollower.processSample (detectorInput (channelIndex, channelData[i]));
-                float dynGain = dynamicProc.computeGainDB (env);
-                float modulatedGain = gain + dynGain;
-                if (updateCoeffs) filter.setParameters (filterType, freq, q, modulatedGain, currentParams.slopeDBPerOct);
-                dynamicGainReduction.store (dynGain, std::memory_order_relaxed);
+                auto& proc = dynamicProcs[(size_t) ch];
+                sum += dynamicEnabled
+                         ? proc.computeGainDB (envFollowers[(size_t) ch].processSample (detectorInput (ch, keys[ch][i])))
+                         : proc.releaseGainDB();
             }
-            else
-            {
-                if (updateCoeffs) filter.setParameters (filterType, freq, q, gain, currentParams.slopeDBPerOct);
-            }
+            const float dynGain = sum / (float) numChannels;
+            gain += dynGain;
+            dynamicGainReduction.store (dynGain, std::memory_order_relaxed);
+        }
 
-            channelData[i] = filter.processSample (channelData[i]);
+        // Recompute coefficients every kCoeffUpdateInterval samples
+        // (tan/pow per section per channel was done every sample).
+        if ((i % kCoeffUpdateInterval) == 0)
+            for (int ch = 0; ch < numChannels; ++ch)
+                filters[(size_t) ch].setParameters (filterType, freq, q, gain, slope);
+
+        if (! isFading)
+        {
+            for (int ch = 0; ch < numChannels; ++ch)
+                data[ch][i] = filters[(size_t) ch].processSample (data[ch][i]);
+            continue;
+        }
+
+        const bool crossfading = typeFade < 1.0f;
+        if (crossfading)
+            typeFade = juce::jmin (1.0f, typeFade + fadeStep);
+        presence = presence < presenceTarget ? juce::jmin (presenceTarget, presence + fadeStep)
+                                             : juce::jmax (presenceTarget, presence - fadeStep);
+        const float newMix = smoothFade (typeFade);
+        const float wetMix = smoothFade (presence);
+
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const float dry = data[ch][i];
+            float wet = filters[(size_t) ch].processSample (dry);
+            if (crossfading)
+            {
+                const float old = oldFilters[(size_t) ch].processSample (dry);
+                wet = old + newMix * (wet - old);
+            }
+            data[ch][i] = dry + wetMix * (wet - dry);
         }
     }
-    else
-    {
-        filter.process (channelData, numSamples);
-    }
 
+    // The glide back from the dynamic gain ends in the block after it is inaudible
+    if (dynamicReleasing && std::abs (dynamicProcs[0].getCurrentGainReduction()) < 1.0e-3f)
+        dynamicReleasing = false;
 }
 
 void EqBand::computeMagnitudeResponse (const double* frequencies, double* magnitudes,

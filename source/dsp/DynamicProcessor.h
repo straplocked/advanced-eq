@@ -68,6 +68,13 @@ public:
         return smoothedGain;
     }
 
+    /** Glide back to no gain change after the dynamics were switched off. */
+    float releaseGainDB()
+    {
+        smoothedGain *= smoothCoeff;
+        return smoothedGain;
+    }
+
     float getCurrentGainReduction() const { return smoothedGain; }
 
 private:

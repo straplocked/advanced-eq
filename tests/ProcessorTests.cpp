@@ -371,8 +371,8 @@ public:
         {
             AdvancedEQProcessor p;
             p.prepareToPlay (sr, 512);
-            // Configure while inactive, then activate: the first block should
-            // already have the full gain at 100 Hz (no sweep from 1 kHz).
+            // Configure while inactive, then activate: after the 10 ms fade-in
+            // the band has its full gain at 100 Hz (no sweep from 1 kHz).
             setParam (p, ParamIDs::bandParam (0, ParamIDs::kFrequency), 100.0f);
             setParam (p, ParamIDs::bandParam (0, ParamIDs::kGain), 12.0f);
             juce::AudioBuffer<float> warm (2, 512);
@@ -392,7 +392,11 @@ public:
             f.setParameters (FilterType::Bell, 100.0, 1.0, 12.0, 12);
             float maxErr = 0.0f;
             for (int i = 0; i < 512; ++i)
-                maxErr = std::max (maxErr, std::abs (f.processSample (ref.getSample (0, i)) - b.getSample (0, i)));
+            {
+                const float expected = f.processSample (ref.getSample (0, i));
+                if (i > (int) (0.0101 * sr))
+                    maxErr = std::max (maxErr, std::abs (expected - b.getSample (0, i)));
+            }
             expect (maxErr < 1.0e-3f, "first block after activation deviates by " + juce::String (maxErr));
         }
     }
