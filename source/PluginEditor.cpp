@@ -44,6 +44,7 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
       matchPanel (p),
       presetBrowser (p.getPresetManager()),
       clashPanel (p.getTrackLink(), clashMonitor, ColourPalette::clashColours()),
+      allEqsPanel (p, clashMonitor),
       midiMappingsPanel (p.getMidiLearnManager())
 {
     processorRef.editorOpened();
@@ -115,6 +116,11 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
         return band >= 0;
     };
 
+    // All EQs of the session, in place of the graph
+    addChildComponent (allEqsPanel);
+    controlStrip.onAllEqsClicked = [this] { showAllEqs (! allEqsPanel.isVisible()); };
+    allEqsPanel.onClose = [this] { showAllEqs (false); };
+
     // MIDI mappings panel (initially hidden)
     addChildComponent (midiMappingsPanel);
 
@@ -131,6 +137,8 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     addKeyListener (this);
 
     setSize (Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight);
+    if (processorRef.overview.open)
+        showAllEqs (true);
     setResizable (true, true);
     setResizeLimits (825, 495, 2112, 1188);
 
@@ -222,6 +230,7 @@ void AdvancedEQEditor::resized()
         clashPanel.setBounds (bounds.removeFromRight (pfs::ClashPanel::kWidth));
 
     curveDisplay.setBounds (bounds);
+    allEqsPanel.setBounds (bounds);
 
     // Match panel overlay (centered on curve display)
     auto curveBounds = curveDisplay.getBounds();
@@ -255,6 +264,14 @@ void AdvancedEQEditor::showClashPanel (bool show)
     clashPanel.setVisible (show);
     controlStrip.setClashPanelOpen (show);
     resized();
+}
+
+void AdvancedEQEditor::showAllEqs (bool show)
+{
+    processorRef.overview.open = show;
+    allEqsPanel.setVisible (show);
+    curveDisplay.setVisible (! show);
+    controlStrip.setAllEqsOpen (show);
 }
 
 bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)

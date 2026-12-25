@@ -271,6 +271,15 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     };
     addAndMakeVisible (clashButton);
 
+    // The EQs of all tracks
+    allEqsButton.setColour (juce::TextButton::buttonOnColourId, ColourPalette::compositeCurve().withAlpha (0.3f));
+    allEqsButton.onClick = [this]
+    {
+        if (onAllEqsClicked)
+            onAllEqsClicked();
+    };
+    addAndMakeVisible (allEqsButton);
+
     // Sketch toggle
     sketchButton.setClickingTogglesState (true);
     sketchButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffffcc00).withAlpha (0.3f));
@@ -327,6 +336,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     freezeButton.setComponentID ("bottom.freeze");
     matchButton.setComponentID ("bottom.match");
     clashButton.setComponentID ("bottom.clashes");
+    allEqsButton.setComponentID ("bottom.allEqs");
     sketchButton.setComponentID ("bottom.sketch");
     midiPCButton.setComponentID ("bottom.midiPC");
     midiMapButton.setComponentID ("bottom.midiMap");
@@ -673,7 +683,7 @@ void BottomControlStrip::resized()
     // Centre the toolbar controls within the full-width row
     int totalToolW = 100 + 2 + 70 + 2 + 85 + 2 + 26  // selectors + phase
                    + 12                                   // gap
-                   + 56 + 2 + 26 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
+                   + 56 + 2 + 26 + 2 + 52 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
     auto tb = toolbarRow.withSizeKeepingCentre (juce::jmin (totalToolW, toolbarRow.getWidth()),
                                                  toolbarRow.getHeight());
 
@@ -699,6 +709,9 @@ void BottomControlStrip::resized()
     tb.removeFromLeft (2);
     auto freezeArea = tb.removeFromLeft (26);
     freezeButton.setBounds (freezeArea.withHeight (22).withCentre (freezeArea.getCentre()));
+    tb.removeFromLeft (2);
+    auto allArea = tb.removeFromLeft (52);
+    allEqsButton.setBounds (allArea.withHeight (22).withCentre (allArea.getCentre()));
     tb.removeFromLeft (2);
     auto clashArea = tb.removeFromLeft (56);
     clashButton.setBounds (clashArea.withHeight (22).withCentre (clashArea.getCentre()));

@@ -32,6 +32,8 @@ public:
     std::function<void (bool)> onFreezeToggled;
     std::function<void()> onMatchClicked;
     std::function<void()> onClashClicked;
+    std::function<void()> onAllEqsClicked;
+    void setAllEqsOpen (bool open) { allEqsButton.setToggleState (open, juce::dontSendNotification); }
     void setClashPanelOpen (bool open) { clashButton.setToggleState (open, juce::dontSendNotification); }
     std::function<void (bool)> onSketchToggled;
 
@@ -93,6 +95,7 @@ private:
     juce::TextButton freezeButton { juce::String::charToString (0x2744) };  // ❄
     juce::TextButton matchButton { "Match" };
     juce::TextButton clashButton { "Clashes" };
+    juce::TextButton allEqsButton { "All EQs" };
     juce::TextButton sketchButton { juce::String::charToString (0x270E) }; // ✎
     juce::TextButton midiPCButton { "MIDI PC" };
     juce::ComboBox processModeSelector;

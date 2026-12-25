@@ -76,6 +76,7 @@ namespace
         juce::Colour colour;
         std::vector<double> notes;
         double peakHz, widthOctaves, level, rate;
+        juce::StringArray eq {};            // settings of the track's EQ, like the lines of a scene
         double t = 0.0;
         juce::Random random { 7 };
         juce::dsp::StateVariableTPTFilter<float> breath {};     // fills the gaps between the harmonics
@@ -113,9 +114,15 @@ namespace
     std::vector<Part> makeParts()
     {
         return { { "Rhythm Guitar", juce::Colour (0xffe0a030), { 164.8, 246.9, 329.6 }, 2300.0, 0.9, 0.035, 2.0 },
-                 { "Lead Vocal",    juce::Colour (0xff50b0f0), { 293.7 },               2700.0, 0.8, 0.10,  0.7 },
-                 { "Bass",          juce::Colour (0xffb060e0), { 55.0 },                 130.0, 1.0, 0.20,  1.0 },
-                 { "Synth Pad",     juce::Colour (0xff60d080), { 130.8, 196.0 },         420.0, 1.0, 0.05,  0.3 } };
+                 { "Lead Vocal",    juce::Colour (0xff50b0f0), { 293.7 },               2700.0, 0.8, 0.10,  0.7,
+                   { "band_00_active=1", "band_00_type=3", "band_00_freq=110", "band_00_slope_db=24", "band_01_active=1",
+                     "band_01_freq=3200", "band_01_gain=3", "band_02_active=1", "band_02_type=2", "band_02_freq=11000", "band_02_gain=4" } },
+                 { "Bass",          juce::Colour (0xffb060e0), { 55.0 },                 130.0, 1.0, 0.20,  1.0,
+                   { "band_00_active=1", "band_00_freq=80", "band_00_gain=4", "band_01_active=1", "band_01_freq=320",
+                     "band_01_gain=-5", "band_01_q=1.4", "band_02_active=1", "band_02_type=4", "band_02_freq=5200" } },
+                 { "Synth Pad",     juce::Colour (0xff60d080), { 130.8, 196.0 },         420.0, 1.0, 0.05,  0.3,
+                   { "band_00_active=1", "band_00_type=1", "band_00_freq=200", "band_00_gain=-6", "band_01_active=1",
+                     "band_01_freq=1800", "band_01_gain=-3", "band_01_q=0.7" } } };
     }
 
     class AudioPump : public juce::Thread
@@ -162,10 +169,8 @@ namespace
         int block;
     };
 
-    void applyScene (juce::AudioProcessor& p, const juce::File& f)
+    void applyLines (juce::AudioProcessor& p, const juce::StringArray& lines)
     {
-        juce::StringArray lines;
-        f.readLines (lines);
         for (auto line : lines)
         {
             line = line.upToFirstOccurrenceOf ("#", false, false).trim();
@@ -183,6 +188,13 @@ namespace
             if (! found)
                 std::fprintf (stderr, "doc-shot: unknown parameter '%s'\n", id.toRawUTF8());
         }
+    }
+
+    void applyScene (juce::AudioProcessor& p, const juce::File& f)
+    {
+        juce::StringArray lines;
+        f.readLines (lines);
+        applyLines (p, lines);
     }
 }
 
@@ -221,6 +233,7 @@ int main (int argc, char** argv)
                 track = pump->others.back().get();
                 track->enableAllBuses();
                 track->setRateAndBufferSizeDetails (48000.0, 512);
+                applyLines (*track, pump->parts[i].eq);
                 track->prepareToPlay (48000.0, 512);
             }
             juce::AudioProcessor::TrackProperties properties;

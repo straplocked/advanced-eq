@@ -50,11 +50,26 @@ AdvancedEQProcessor::AdvancedEQProcessor()
 
     trackLink.setCutHandler ([this] (const pfs::link::CutRequest& cut) { addCut (cut); });
     trackLink.setChangeHandler ([this] { sessionStateChanged(); });
+    eqPublisher = std::make_unique<EqLink::Publisher> (trackLink.getId(), bandEditor, apvts, undoManager,
+        EqLink::Publisher::Source { [this] (EqLink::State& state) { describeForOthers (state); },
+                                    [this] { apvts.copyState(); undoManager.beginNewTransaction(); } });
 }
 
 AdvancedEQProcessor::~AdvancedEQProcessor()
 {
+    eqPublisher.reset();
     cancelPendingUpdate();
+}
+
+void AdvancedEQProcessor::describeForOthers (EqLink::State& state)
+{
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        state.dynamicGainDb[(size_t) b] = processingChain.getBand (b)->getCurrentDynamicGainReduction();
+    state.outputGainDb = rawOutputGain->load();
+    state.gainScale = apvts.getRawParameterValue (ParamIDs::kGainScale)->load() * 0.01f;
+    state.proportionalQ = ProcessingChain::proportionalQFor ((int) rawAnalogMode->load(), rawGainQ->load() >= 0.5f);
+    state.sampleRate = getSampleRate() > 0.0 ? (float) getSampleRate() : 48000.0f;
+    state.bypassed = rawBypass->load() >= 0.5f ? 1u : 0u;
 }
 
 void AdvancedEQProcessor::handleAsyncUpdate()

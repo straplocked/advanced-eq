@@ -15,6 +15,7 @@
 #include <pfs_core/pfs_core.h>
 #include "dsp/ProcessingChain.h"
 #include "analyzer/FFTProcessor.h"
+#include "link/EqLink.h"
 #include "parameters/BandEditor.h"
 #include "parameters/BandParameterAttachment.h"
 #include "presets/PresetManager.h"
@@ -95,6 +96,15 @@ public:
     void copyBtoA();
     bool isSlotA() const { return currentSlotIsA; }
 
+    /** How the window shows the EQs of all tracks. Kept while the plugin runs. */
+    struct OverviewSettings
+    {
+        bool open = false;
+        int columns = 3;
+        std::set<uint64_t> pinned;
+    };
+    OverviewSettings overview;
+
     // Level metering (Phase 4D)
     float getPeakLevelL() const { return peakLevelL.load (std::memory_order_relaxed); }
     float getPeakLevelR() const { return peakLevelR.load (std::memory_order_relaxed); }
@@ -106,6 +116,7 @@ private:
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void pushBandParameters();
     ProcessingChain::Structure getWantedStructure() const;
+    void describeForOthers (EqLink::State& state);
     int addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra);
 
     /** Hands all parameters to the DSP (lock-free atomic reads). A change of
@@ -133,6 +144,7 @@ private:
     bool currentSlotIsA = true;
     MidiLearnManager midiLearnManager;
     pfs::TrackLink trackLink { pfs::link::PluginKind::eq };
+    std::unique_ptr<EqLink::Publisher> eqPublisher;
     ProcessingChain processingChain;
     pfs::HostBypass hostBypass;
     std::array<BandParameterAttachment, Constants::kMaxBands> bandAttachments;
