@@ -352,6 +352,7 @@ private:
 
     // Band solo
     int soloBandIndex = -1;
+    BandParameters soloParams;
     CascadedFilter soloFilterL;
     CascadedFilter soloFilterR;
     bool updateSoloFilters (const BandParameters& params);

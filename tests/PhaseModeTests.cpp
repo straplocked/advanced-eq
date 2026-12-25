@@ -235,7 +235,7 @@ public:
             }
 
             // Impulse on every channel: the main peak lands at the same
-            // sample on all channels (was: channels 3+ not delayed at all).
+            // sample on all channels, at the reported latency.
             const int latency = p.getLatencySamples();
             const int len = latency + 4 * kBlock;
             juce::AudioBuffer<float> out (6, len);
@@ -259,10 +259,7 @@ public:
                 float best = 0.0f;
                 for (int i = 0; i < len; ++i)
                     if (std::abs (out.getSample (ch, i)) > best) { best = std::abs (out.getSample (ch, i)); peak = i; }
-                if (mode == 2)
-                    expectEquals (peak, latency, modeName (mode) + " channel " + juce::String (ch) + " peak");
-                else
-                    expect (peak < 8, modeName (mode) + " channel " + juce::String (ch) + " peak at " + juce::String (peak));
+                expectEquals (peak, latency, modeName (mode) + " channel " + juce::String (ch) + " peak");
             }
         }
 

@@ -13,10 +13,11 @@ namespace
 
     juce::Array<juce::var> parseBands (const juce::String& text)
     {
-        if (BandEditor::isBandText (text))
-            if (auto* bands = juce::JSON::parse (text.substring ((int) std::strlen (kTextPrefix))).getArray())
-                return *bands;
-        return {};
+        if (! BandEditor::isBandText (text))
+            return {};
+        const auto parsed = juce::JSON::parse (text.substring ((int) std::strlen (kTextPrefix)));
+        const auto* bands = parsed.getArray();
+        return bands != nullptr ? *bands : juce::Array<juce::var>();
     }
 }
 

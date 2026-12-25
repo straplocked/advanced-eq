@@ -63,7 +63,7 @@ public:
     /** @param sidechain  at the same time as the buffer, or nullptr */
     void process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain);
 
-    int getLatencyInSamples() const { return fftSize - 1; }
+    int getLatencyInSamples() const { return fftSize; }
 
     /** For the display: gain change of all bands together, any thread. */
     static constexpr int kDisplayPoints = 128;

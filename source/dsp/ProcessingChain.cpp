@@ -486,8 +486,7 @@ void ProcessingChain::processBands (juce::AudioBuffer<float>& buffer, bool dynam
     // Band solo: hear only the range the band works on
     if (soloBandIndex >= 0 && soloBandIndex < Constants::kMaxBands)
     {
-        const auto& band = bands[(size_t) soloBandIndex];
-        if (band.isActive() && updateSoloFilters (band.getCurrentParams()))
+        if (soloParams.active && updateSoloFilters (soloParams))
         {
             soloFilterL.process (buffer.getWritePointer (0), numSamples);
             if (buffer.getNumChannels() > 1)
@@ -692,10 +691,19 @@ void ProcessingChain::process (juce::AudioBuffer<float>& buffer)
     applySwitchFade (buffer);
 }
 
-void ProcessingChain::updateBand (int bandIndex, const BandParameters& params)
+void ProcessingChain::updateBand (int bandIndex, const BandParameters& newParams)
 {
     if (bandIndex >= 0 && bandIndex < Constants::kMaxBands)
     {
+        auto params = newParams;
+        if (bandIndex == soloBandIndex)
+        {
+            // Solo plays what a cut takes away, so the cut itself has to stop
+            soloParams = newParams;
+            if (newParams.type == FilterType::HighPass || newParams.type == FilterType::LowPass)
+                params.active = false;
+        }
+
         bands[(size_t) bandIndex].updateParameters (params);
         updateSpectralBand (bandIndex, params);
 
@@ -810,6 +818,7 @@ void ProcessingChain::setSoloBand (int bandIndex)
         return;
 
     soloBandIndex = bandIndex;
+    soloParams = {};    // from the next updateBand() on
     const double rate = sampleRate * (double) (1 << currentOversamplingIndex);
     soloFilterL.prepare (rate);
     soloFilterR.prepare (rate);

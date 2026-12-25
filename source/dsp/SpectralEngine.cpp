@@ -12,6 +12,8 @@ namespace
     constexpr float kSilenceDb = -80.0f;
     constexpr float kAutoMarginDb = 3.0f;   // how far a frequency has to stick out
 
+    constexpr int kSineBins = 3;            // a sine reaches this far to each side
+
     float toDb (double power) { return 10.0f * (float) std::log10 (std::max (power, 1.0e-20)); }
 }
 
@@ -139,8 +141,10 @@ void SpectralEngine::updateShape (int index)
             default:                    w = 1.0 / std::sqrt (1.0 + q * q * (r - 1.0 / r) * (r - 1.0 / r)); break;
         }
         state.weights[(size_t) bin] = (float) w;
-        state.narrowLow[(size_t) bin] = juce::jmax (0, juce::jmin (bin - 1, (int) std::round (bin / halfWidth)));
-        state.narrowHigh[(size_t) bin] = juce::jmin (numBins - 1, juce::jmax (bin + 1, (int) std::round (bin * halfWidth)));
+        // Never narrower than one sine: the bins around it would get different
+        // gains and make it flutter
+        state.narrowLow[(size_t) bin] = juce::jmax (0, juce::jmin (bin - kSineBins, (int) std::round (bin / halfWidth)));
+        state.narrowHigh[(size_t) bin] = juce::jmin (numBins - 1, juce::jmax (bin + kSineBins, (int) std::round (bin * halfWidth)));
     }
 }
 

@@ -49,6 +49,15 @@ namespace
         setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
     }
 
+    /** Runs the spectral stage without changing anything. */
+    void idleSpectral (AudioProcessor& p)
+    {
+        band (p, 0, FilterType::Bell, 250.0f, 0.0f);
+        setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+        setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), 0.0f);
+        setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
+    }
+
     /** `apply` with the resolution that sets the delay. */
     pfs::test::Setup resolution (const char* name, int processMode, int quality, void (*apply) (AudioProcessor&) = nullptr)
     {
@@ -87,6 +96,11 @@ namespace
             resolution ("linear phase, high", 2, 2),
             resolution ("linear phase, very high", 2, 3),
             resolution ("linear phase, maximum", 2, 4),
+            resolution ("spectral stage, low", 0, 0, idleSpectral),
+            resolution ("spectral stage", 0, 1, idleSpectral),
+            resolution ("spectral stage, high", 0, 2, idleSpectral),
+            resolution ("spectral stage, natural phase", 1, 1, idleSpectral),
+            resolution ("spectral stage, linear phase", 2, 2, idleSpectral),
             // The EQ's oversampler is minimum-phase: its delay is not the same at every frequency.
             { "oversampling 2x", [] (AudioProcessor& p) { setParam (p, ParamIDs::kOversample, 1.0f); }, -80.0f, 1 },
             { "oversampling 4x", [] (AudioProcessor& p) { setParam (p, ParamIDs::kOversample, 2.0f); }, -80.0f, 1 },

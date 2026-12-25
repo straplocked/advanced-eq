@@ -263,11 +263,11 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
         }
     }
 
-    applyParameters();
-
-    // Band solo (audition), set from the UI
+    // Set from the UI while listening to one band
     processingChain.setSoloBand (soloBand.load());
     processingChain.setTriggerAudition (triggerAuditionBand.load());
+
+    applyParameters();
 
     // Update analyzer resolution
     fftProcessorPre.setResolution ((int) rawAnalyzerRes->load());

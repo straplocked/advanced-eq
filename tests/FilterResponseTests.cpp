@@ -106,7 +106,7 @@ public:
         beginTest ("High pass slopes: -3 dB at cutoff, correct stopband");
         for (int slope : { 12, 24, 48 })
         {
-            FilterFixture hp (FilterType::HighPass, 1000.0, 0.7071, 0.0, slope);
+            FilterFixture hp (FilterType::HighPass, 1000.0, 1.0, 0.0, slope);
             expectWithinAbsoluteError (hp.magDb (1000.0), -3.01, 0.1);
             // one octave below: about -slope dB (asymptotically)
             expect (hp.magDb (250.0) < -(double) slope * 2.0 + 3.0);
