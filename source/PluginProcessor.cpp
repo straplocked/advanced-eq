@@ -163,6 +163,44 @@ void AdvancedEQProcessor::pushBandParameters()
     }
 }
 
+void AdvancedEQProcessor::applyParameters()
+{
+    ProcessingChain::Structure wanted;
+    wanted.processingMode = (int) rawProcessMode->load();
+    if (wanted.processingMode == 0)
+        wanted.oversampling = (int) rawOversample->load();
+    if (wanted.processingMode == 2)
+        wanted.linearPhaseQuality = (int) rawLPQuality->load();
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+        if (bandAttachments[(size_t) i].addsDelay())
+            wanted.delayedBands |= (juce::uint32) 1 << i;
+
+    if (! processingChain.requestStructure (wanted))
+        return;     // fading out first
+
+    pushBandParameters();
+
+    // Offline renders make the phase-mode kernels synchronous (deterministic)
+    processingChain.setNonRealtime (isNonRealtime());
+    processingChain.commitParameterChanges();
+
+    processingChain.setProcessingMode (wanted.processingMode);
+    if (wanted.processingMode == 0)
+        processingChain.setOversamplingFactor (wanted.oversampling);
+    if (wanted.processingMode == 2)
+        processingChain.setLinearPhaseQuality (wanted.linearPhaseQuality);
+
+    // Output gain with optional auto gain compensation
+    float outputGainDB = rawOutputGain->load();
+    if (rawAutoGain->load() >= 0.5f)
+        outputGainDB += processingChain.computeAutoGainCompensation();
+    processingChain.setOutputGain (outputGainDB);
+
+    processingChain.setCharacterMode ((int) rawAnalogMode->load());
+
+    processingChain.structureApplied();
+}
+
 void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                          juce::MidiBuffer& midiMessages)
 {
@@ -213,12 +251,7 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
         }
     }
 
-    // Read parameters and update DSP (lock-free via atomic reads)
-    pushBandParameters();
-
-    // Offline renders make the phase-mode kernels synchronous (deterministic)
-    processingChain.setNonRealtime (isNonRealtime());
-    processingChain.commitParameterChanges();
+    applyParameters();
 
     // Publish band data to instance registry for collision detection
     {
@@ -237,31 +270,9 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // Band solo (audition), set from the UI
     processingChain.setSoloBand (soloBand.load());
 
-    // Update processing mode (IIR / Natural Phase / Linear Phase)
-    processingChain.setProcessingMode ((int) rawProcessMode->load());
-
-    // Update oversampling factor
-    processingChain.setOversamplingFactor ((int) rawOversample->load());
-
     // Update analyzer resolution
     fftProcessorPre.setResolution ((int) rawAnalyzerRes->load());
     fftProcessorPost.setResolution ((int) rawAnalyzerRes->load());
-
-    // Output gain with optional auto gain compensation
-    float outputGainDB = rawOutputGain->load();
-    bool autoGainOn = rawAutoGain->load() >= 0.5f;
-    if (autoGainOn)
-        outputGainDB += processingChain.computeAutoGainCompensation();
-    processingChain.setOutputGain (outputGainDB);
-
-    // Character mode (replaces analog bool: 0=Clean, 1=Gentle, 2=Warm)
-    processingChain.setCharacterMode ((int) rawAnalogMode->load());
-
-    // Linear phase quality
-    processingChain.setLinearPhaseQuality ((int) rawLPQuality->load());
-
-    // Report latency from oversampling
-    setLatencySamples (processingChain.getLatencyInSamples());
 
     // Only the main bus is processed. When the host enables the sidechain
     // bus, `buffer` also carries its channels after the main ones; they are
@@ -295,9 +306,9 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // sized for the prepared block, so process in prepared-size chunks.
     {
         const int total = mainBuffer.getNumSamples();
-        for (int start = 0; start < total; start += preparedBlockSize)
+        for (int start = 0; start < total;)
         {
-            const int len = juce::jmin (preparedBlockSize, total - start);
+            const int len = juce::jmin (preparedBlockSize, total - start, processingChain.samplesUntilSilent());
             juce::AudioBuffer<float> chunk (mainBuffer.getArrayOfWritePointers(),
                                             mainBuffer.getNumChannels(), start, len);
             juce::AudioBuffer<float> scChunk;
@@ -307,8 +318,15 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
             processingChain.setSidechain (hasSidechain ? &scChunk : nullptr);
             processingChain.process (chunk);
             processingChain.setSidechain (nullptr);
+            start += len;
+
+            // Faded out for a change of mode: switch right here
+            if (processingChain.isWaitingForStructure())
+                applyParameters();
         }
     }
+
+    setLatencySamples (processingChain.getLatencyInSamples());
 
     // Output stage: stereo width, balance (pan) and polarity, all smoothed
     // so automation and toggles do not click (they were applied raw).

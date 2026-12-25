@@ -48,9 +48,22 @@ public:
     void setProcessingRate (double sampleRate);
     void reset();
     void updateParameters (const BandParameters& params);
-    void setAnalogMode (bool enabled);
     void setCharacterMode (int mode);
     void setSpectralDynamics (bool enabled, float threshold, float range, float ratio);
+
+    /** Call before processing each block. Starts, stops or moves the band
+        without a click: it fades to and from the dry signal.
+        @param included  false while something else renders this band (static
+                         bands in the linear/natural phase modes)
+        @param channels  main bus channels
+        @param jump      no fades: nothing was playing, or the output is muted */
+    void beginBlock (bool included, int channels, bool jump);
+
+    /** True while the band has anything to process, including its fade-out. */
+    bool isRunning() const { return running; }
+
+    /** The placement being processed: follows the setting after a fade. */
+    StereoPlacement getRunningPlacement() const { return stereoPlacement; }
 
     void process (juce::AudioBuffer<float>& buffer, int numSamples);
 
@@ -70,9 +83,6 @@ public:
     }
     bool usesExternalSidechain() const { return dynamicEnabled && currentParams.externalSidechain; }
 
-    /** Process a specific channel by index (for surround routing). */
-    void processChannel (float* channelData, int numSamples, int channelIndex);
-
     void computeMagnitudeResponse (const double* frequencies, double* magnitudes,
                                    int numPoints) const;
 
@@ -91,11 +101,11 @@ public:
     /** Latency this band adds to the stereo pass (spectral dynamics only). */
     int getLatencyInSamples() const
     {
-        return (active && spectralEnabled && stereoPlacement == StereoPlacement::Stereo)
+        return (active && spectralEnabled && currentParams.stereoPlacement == StereoPlacement::Stereo)
                    ? spectralProcs[0].getLatencyInSamples() : 0;
     }
     FilterType getFilterType() const { return filterType; }
-    StereoPlacement getStereoPlacement() const { return stereoPlacement; }
+    StereoPlacement getStereoPlacement() const { return currentParams.stereoPlacement; }
     const BandParameters& getCurrentParams() const { return currentParams; }
 
     /** Returns the current dynamic gain reduction/boost in dB (for UI metering). */
@@ -110,11 +120,28 @@ private:
     std::array<CascadedFilter, kMaxChannels> filters;
     // Legacy accessors for internal use
     CascadedFilter& filterL = filters[0];
-    CascadedFilter& filterR = filters[1];
+
+    void adoptParameters();
+    void configureFilters();
+    void startDynamics();
+    void run (float* const* data, const float* const* keys, int numChannels, int numSamples);
+
+    // Switching without clicks. A new type or slope crossfades from a copy of
+    // the old filter; on/off and placement fade against the dry signal.
+    std::array<CascadedFilter, kMaxChannels> oldFilters;
+    static constexpr double kFadeSeconds = 0.01;
+    float fadeStep = 0.002f;
+    float typeFade = 1.0f;          // 1 = no crossfade in progress
+    float presence = 0.0f;          // 0 = dry, 1 = band fully in
+    float presenceTarget = 0.0f;
+    bool running = false;
+    int numChannelsInUse = kMaxChannels;
+    static float smoothFade (float x) { return x * x * (3.0f - 2.0f * x); }
 
     BandParameters currentParams;
     bool active = false;
     FilterType filterType = FilterType::Bell;
+    int slope = 12;
     StereoPlacement stereoPlacement = StereoPlacement::Stereo;
 
     // Smoothed parameters for zipper-free changes
@@ -125,18 +152,13 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothedQ { 1.0f };
 
     double sampleRate = 44100.0;
-    bool needsUpdate = true;
-    bool analogMode = false;
-    int characterMode = 0; // 0=Clean, 1=Smooth, 2=Vintage, 3=Aggressive
+    juce::SmoothedValue<float> proportionalQ { 0.0f };  // set by the character mode
 
     // Dynamic EQ (only L/R used for stereo; index 0/1 for surround)
     std::array<EnvelopeFollower, kMaxChannels> envFollowers;
     std::array<DynamicProcessor, kMaxChannels> dynamicProcs;
-    EnvelopeFollower& envFollowerL = envFollowers[0];
-    EnvelopeFollower& envFollowerR = envFollowers[1];
-    DynamicProcessor& dynamicProcL = dynamicProcs[0];
-    DynamicProcessor& dynamicProcR = dynamicProcs[1];
     bool dynamicEnabled = false;
+    bool dynamicReleasing = false;  // switched off, gain still gliding back
     std::atomic<float> dynamicGainReduction { 0.0f };
 
     // Band-limited sidechain filter for the dynamic detector

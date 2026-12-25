@@ -126,6 +126,14 @@ private:
 public:
     // Spectral dynamics accessors (separate from BandParameters struct)
     bool   getSpectralEnabled()   const { return rawSpectralOn && rawSpectralOn->load() > 0.5f; }
+
+    /** Spectral dynamics on a stereo band is the one band setting that adds latency. */
+    bool addsDelay() const
+    {
+        return rawActive->load() > 0.5f && getSpectralEnabled()
+            && static_cast<StereoPlacement> ((int) rawStereo->load()) == StereoPlacement::Stereo;
+    }
+
     float  getSpectralThreshold() const { return rawSpectralThresh ? rawSpectralThresh->load() : -20.0f; }
     float  getSpectralRange()     const { return rawSpectralRange ? rawSpectralRange->load() : -12.0f; }
     float  getSpectralRatio()     const { return rawSpectralRatio ? rawSpectralRatio->load() : 4.0f; }

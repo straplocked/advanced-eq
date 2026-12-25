@@ -87,6 +87,10 @@ private:
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void pushBandParameters();
+
+    /** Hands all parameters to the DSP (lock-free atomic reads). A change of
+        phase mode, oversampling or delay waits for a short fade-out. */
+    void applyParameters();
     void handleAsyncUpdate() override;
 
     // MIDI program change received on the audio thread, applied on the

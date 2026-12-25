@@ -39,6 +39,7 @@ void CascadedFilter::setParameters (FilterType type, double freq, double Q,
                                      double gainDB, int slopeDBPerOct)
 {
     auto slopeInfo = getSlopeInfo (slopeDBPerOct);
+    const int previousSections = numActiveSections;
 
     switch (type)
     {
@@ -129,6 +130,10 @@ void CascadedFilter::setParameters (FilterType type, double freq, double Q,
             break;
         }
     }
+
+    // Sections that were idle hold whatever they last processed.
+    for (int i = previousSections; i < numActiveSections; ++i)
+        sections[(size_t) i].reset();
 }
 
 float CascadedFilter::processSample (float input)

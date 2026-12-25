@@ -10,6 +10,7 @@ add_executable(AdvancedEQTests
     FilterResponseTests.cpp
     ProcessorTests.cpp
     ConformanceTests.cpp
+    SwitchingTests.cpp
     PhaseModeTests.cpp
     DecrampTests.cpp
     GraphGestureTests.cpp

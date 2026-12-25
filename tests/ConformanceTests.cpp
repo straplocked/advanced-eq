@@ -95,12 +95,6 @@ namespace
             return id.startsWith (ParamIDs::bandParam (0, {})) || ! id.startsWith ("band");
         };
 
-        // Each of these swaps filters at once. Fixing them needs a crossfade
-        // between the old and the new filter.
-        for (auto* suffix : { ParamIDs::kActive, ParamIDs::kType, ParamIDs::kStereo, ParamIDs::kDynEnabled, ParamIDs::kSpectralOn })
-            c.knownClicks.add (ParamIDs::bandParam (0, suffix));
-        c.knownClicks.addArray ({ ParamIDs::kProcessMode, ParamIDs::kOversample });
-
         pfs::test::addFactoryPresets<AdvancedEQProcessor> (c);
         return c;
     }
