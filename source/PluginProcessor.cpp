@@ -84,6 +84,9 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     processingChain.setNonRealtime (isNonRealtime());
     processingChain.updatePhaseKernelsNow();
 
+    hostBypass.prepare (sampleRate, preparedBlockSize, getMainBusNumInputChannels(),
+                        processingChain.getMaxLatencyInSamples());
+
     fftProcessorPre.prepare (sampleRate, samplesPerBlock);
     fftProcessorPost.prepare (sampleRate, samplesPerBlock);
 
@@ -163,8 +166,28 @@ void AdvancedEQProcessor::pushBandParameters()
 void AdvancedEQProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                          juce::MidiBuffer& midiMessages)
 {
-    juce::ScopedNoDenormals noDenormals;
+    process (buffer, midiMessages, false);
+}
 
+void AdvancedEQProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer,
+                                                 juce::MidiBuffer& midiMessages)
+{
+    process (buffer, midiMessages, true);
+}
+
+void AdvancedEQProcessor::process (juce::AudioBuffer<float>& buffer,
+                                    juce::MidiBuffer& midiMessages, bool bypassed)
+{
+    juce::ScopedNoDenormals noDenormals;
+    pfs::removeInvalidSamples (buffer);
+
+    auto mainBuffer = getBusBuffer (buffer, true, 0);
+    hostBypass.process (mainBuffer, getLatencySamples(), bypassed,
+                        [&] (juce::AudioBuffer<float>&) { render (buffer, midiMessages); });
+}
+
+void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
 

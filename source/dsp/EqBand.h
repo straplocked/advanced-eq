@@ -120,7 +120,9 @@ private:
     // Smoothed parameters for zipper-free changes
     juce::SmoothedValue<float> smoothedFreq { 1000.0f };
     juce::SmoothedValue<float> smoothedGain { 0.0f };
-    juce::SmoothedValue<float> smoothedQ { 1.0f };
+    // Multiplicative: equal steps in dB. A linear ramp from a high to a low Q
+    // does nearly all of the audible change in its last few samples (a click).
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothedQ { 1.0f };
 
     double sampleRate = 44100.0;
     bool needsUpdate = true;

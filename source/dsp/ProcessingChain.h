@@ -226,6 +226,13 @@ public:
      */
     int getLatencyInSamples() const;
 
+    /** Upper bound of getLatencyInSamples(): every band spectral, on top of
+        the longest linear-phase kernel. */
+    static constexpr int getMaxLatencyInSamples()
+    {
+        return Constants::kMaxBands * SpectralDynamicsProcessor::kFftSize + PhaseFirEngine::kMaxKernelSize / 2;
+    }
+
     /** Linear/natural phase engines (exposed for tests). */
     LinearPhaseEngine& getLinearPhaseEngine() { return linearPhaseEngine; }
     NaturalPhaseEngine& getNaturalPhaseEngine() { return naturalPhaseEngine; }

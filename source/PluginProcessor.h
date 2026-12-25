@@ -12,6 +12,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include <pfs_core/pfs_core.h>
 #include "dsp/ProcessingChain.h"
 #include "analyzer/FFTProcessor.h"
 #include "parameters/BandParameterAttachment.h"
@@ -31,6 +32,7 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -82,6 +84,8 @@ public:
     float getRmsLevelR() const { return rmsLevelR.load (std::memory_order_relaxed); }
 
 private:
+    void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
+    void render (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void pushBandParameters();
     void handleAsyncUpdate() override;
 
@@ -104,6 +108,7 @@ private:
     MidiLearnManager midiLearnManager;
     InstanceRegistry instanceRegistry;
     ProcessingChain processingChain;
+    pfs::HostBypass hostBypass;
     std::array<BandParameterAttachment, Constants::kMaxBands> bandAttachments;
 
     // Spectrum analyzer FFT engines (pre and post EQ)

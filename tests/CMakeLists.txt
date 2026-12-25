@@ -9,6 +9,7 @@ add_executable(AdvancedEQTests
     TestHelpers.h
     FilterResponseTests.cpp
     ProcessorTests.cpp
+    ConformanceTests.cpp
     PhaseModeTests.cpp
     DecrampTests.cpp
     GraphGestureTests.cpp
@@ -25,7 +26,7 @@ target_compile_definitions(AdvancedEQTests PRIVATE
     $<TARGET_PROPERTY:AdvancedEQ,COMPILE_DEFINITIONS>
 )
 
-target_link_libraries(AdvancedEQTests PRIVATE AdvancedEQ)
+target_link_libraries(AdvancedEQTests PRIVATE AdvancedEQ pfs_test)
 
 add_test(NAME AdvancedEQTests COMMAND AdvancedEQTests)
 

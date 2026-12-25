@@ -18,12 +18,14 @@
 class SpectralDynamicsProcessor
 {
 public:
+    static constexpr int kFftSize = 2048;
+
     SpectralDynamicsProcessor() = default;
 
     void prepare (double sampleRate, int maxBlockSize)
     {
         sr = sampleRate;
-        fftSize = 2048;
+        fftSize = kFftSize;
         hopSize = fftSize / 4; // 75% overlap
         fft = std::make_unique<juce::dsp::FFT> (11); // 2^11 = 2048
 
