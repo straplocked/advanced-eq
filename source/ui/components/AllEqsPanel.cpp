@@ -7,6 +7,7 @@
 #include "AllEqsPanel.h"
 #include "GraphGestures.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "../../utils/FrequencyUtils.h"
 #include "../../utils/MathUtils.h"
 
 namespace
@@ -14,10 +15,6 @@ namespace
     constexpr int kHeaderHeight = 34, kGap = 8, kTitleHeight = 22;
     constexpr int kMaxColumns = 5;
 
-    juce::String hzText (float hz)
-    {
-        return hz >= 1000.0f ? juce::String (hz / 1000.0f, 2) + " kHz" : juce::String (hz, hz < 100.0f ? 1 : 0) + " Hz";
-    }
     juce::String dbText (float db) { return pfs::ValueText::fixed (db, 1) + " dB"; }
 
     GraphGestures::Mods toMods (const juce::ModifierKeys& m)
@@ -453,7 +450,7 @@ private:
         if (hovered >= 0 && state.isUsed (hovered))
         {
             const auto type = state.getType (hovered);
-            note = ParamIDs::getFilterTypeNames()[(int) type] + "  " + hzText (state.get (hovered, ParamIDs::kFrequency));
+            note = ParamIDs::getFilterTypeNames()[(int) type] + "  " + FrequencyUtils::formatFrequency (state.get (hovered, ParamIDs::kFrequency));
             if (GraphGestures::shapeHasGain (type))
                 note << "  " << dbText (state.get (hovered, ParamIDs::kGain));
             note << "  Q " << juce::String (state.get (hovered, ParamIDs::kQ), 2);

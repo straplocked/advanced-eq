@@ -45,7 +45,7 @@ record() {
 endrec() {
     wait $rec_pid
     ffmpeg -loglevel error -y -i "$work/$rec_name.mkv" \
-        -vf "fps=12,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
+        -vf "fps=12,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
         "$out/$rec_name.gif"
     echo "  $out/$rec_name.gif ($(du -h "$out/$rec_name.gif" | cut -f1))"
 }
@@ -63,7 +63,7 @@ cat > "$work/base.scene" <<'S'
 band_00_active=1
 band_00_type=3
 band_00_freq=40
-band_00_slope=3
+band_00_slope_db=24
 band_01_active=1
 band_01_type=0
 band_01_freq=2500
@@ -100,8 +100,8 @@ apply < "$work/base.scene"
 echo "process_mode=2" | apply          # Linear Phase
 xdotool mousemove $BELL_X $BELL_Y click 1; park
 shot overnight-eq-linear-phase
-xdotool mousemove 330 645 click 1      # open the processing-mode menu
-sleep 0.3; xdotool mousemove 330 700 2>/dev/null || true
+xdotool mousemove 275 645 click 1      # open the processing-mode menu
+sleep 0.3; xdotool mousemove 275 700 2>/dev/null || true
 shot overnight-eq-linear-phase-menu
 xdotool key Escape; park
 
@@ -114,6 +114,7 @@ band_03_freq=250
 band_03_gain=0
 band_03_q=1.4
 band_03_dyn_on=1
+band_03_dyn_auto=0
 band_03_dyn_thresh=-40
 band_03_dyn_range=-9
 band_03_dyn_attack=5

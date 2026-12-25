@@ -150,6 +150,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     for (auto* label : { &triggerLowLabel, &triggerHighLabel, &densityLabel })
     {
         setupLabel (*label);
+        label->setBorderSize ({ 0, 0, 0, 0 });
         addChildComponent (label);
     }
     addChildComponent (dynThreshLabel);
@@ -729,22 +730,25 @@ void BottomControlStrip::resized()
     midiMapButton.setBounds (midiMapArea.withHeight (22).withCentre (midiMapArea.getCentre()));
 
     // --- Top row: band controls (centred) ---
-    // At the smallest window size the knobs move together
-    const bool narrow = getWidth() < 1040;
+    // In small windows the controls move together
+    const bool narrow = getWidth() < 1040, smallest = getWidth() < 890;
     const int knobSize = narrow ? 44 : 50;
     const int knobAreaWidth = narrow ? 50 : 66;
     const int dynKnobSize = narrow ? 34 : 38;
-    const int dynAreaWidth = narrow ? 44 : 52;
+    const int dynAreaWidth = smallest ? 38 : narrow ? 44 : 52;
     const int buttonWidth = narrow ? 40 : 52;
+    const int dynButtonWidth = narrow ? 46 : 52;
+    const int typeWidth = smallest ? 66 : 84;
+    const int slopeWidth = smallest ? 66 : 76;
     const int gap = narrow ? 3 : 7;
 
     const int totalBandW = 30 + 4                       // band number
-                         + 84 + gap                     // type
+                         + typeWidth + gap                     // type
                          + 3 * knobAreaWidth + 8 + gap  // freq, gain, Q
-                         + 76 + gap                     // slope
+                         + slopeWidth + gap                     // slope
                          + 62 + 4                       // stereo
                          + 32 + gap                     // solo, bypass
-                         + buttonWidth + 4              // dynamic, spectral
+                         + dynButtonWidth + 4           // dynamic, spectral
                          + 4 * dynAreaWidth + 6 + 4     // threshold, range, attack, release
                          + buttonWidth + 4              // auto, sidechain
                          + buttonWidth + 4 + 2 * dynAreaWidth;  // trigger or density
@@ -767,7 +771,7 @@ void BottomControlStrip::resized()
     bc.removeFromLeft (4); // spacing
 
     // Type selector
-    auto typeArea = bc.removeFromLeft (84);
+    auto typeArea = bc.removeFromLeft (typeWidth);
     typeTitleLabel.setBounds (typeArea.removeFromTop (14));
     typeSelector.setBounds (typeArea.withHeight (24).withCentre (typeArea.getCentre()));
 
@@ -801,7 +805,7 @@ void BottomControlStrip::resized()
     bc.removeFromLeft (gap);
 
     // Slope selector
-    auto slopeArea = bc.removeFromLeft (76);
+    auto slopeArea = bc.removeFromLeft (slopeWidth);
     slopeTitleLabel.setBounds (slopeArea.removeFromTop (14));
     slopeSelector.setBounds (slopeArea.withHeight (24).withCentre (slopeArea.getCentre()));
 
@@ -816,7 +820,7 @@ void BottomControlStrip::resized()
 
     stack (bc.removeFromLeft (32), soloButton, bypassButton);
     bc.removeFromLeft (gap);
-    stack (bc.removeFromLeft (buttonWidth), dynEnableButton, spectralButton);
+    stack (bc.removeFromLeft (dynButtonWidth), dynEnableButton, spectralButton);
     bc.removeFromLeft (4);
 
     // Threshold knob
@@ -866,7 +870,7 @@ void BottomControlStrip::resized()
     auto placeKnob = [dynKnobSize] (juce::Rectangle<int> area, juce::Label& title, juce::Slider& knob, juce::Label& value)
     {
         title.setBounds (area.removeFromTop (12));
-        value.setBounds (area.removeFromBottom (14));
+        value.setBounds (area.removeFromBottom (14).expanded (3, 0));
         knob.setBounds (area.withSizeKeepingCentre (dynKnobSize, dynKnobSize));
     };
     const auto first = bc.removeFromLeft (dynAreaWidth), second = bc.removeFromLeft (dynAreaWidth);
