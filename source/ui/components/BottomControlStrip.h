@@ -67,7 +67,7 @@ private:
 
     // The last part of the dynamics section: what triggers the band, or how
     // fine the spectral mode works
-    juce::TextButton triggerButton { "Range" };
+    juce::TextButton triggerButton { "Trigger" };
     juce::TextButton spectralTiltButton { "Tilt" };
     juce::Slider triggerLowSlider, triggerHighSlider, densitySlider;
     juce::Label triggerLowLabel, triggerHighLabel, densityLabel;

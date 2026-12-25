@@ -2215,6 +2215,7 @@ void EqCurveDisplay::showBandContextMenu (int band)
     });
     menu.addSubMenu ("MIDI Learn", learnMenu);
 
+    menu.setLookAndFeel (&getLookAndFeel());
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
@@ -2251,6 +2252,7 @@ void EqCurveDisplay::showEmptySpaceContextMenu (float freq, float gain)
                   [gainQ] { gainQ->setValueNotifyingHost (gainQ->getValue() >= 0.5f ? 0.0f : 1.0f); });
     menu.addItem ("Show All Frequencies", view.isZoomed(), false, [this] { setView ({}); });
 
+    menu.setLookAndFeel (&getLookAndFeel());
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
