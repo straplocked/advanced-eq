@@ -89,8 +89,9 @@ namespace Constants
     constexpr float kDefaultAnalyzerSmoothing = 0.7f;
 
     // UI update rate
-    /** @brief UI timer frequency in Hz (repaints per second). */
-    constexpr int kUITimerHz = 60;
+    /** @brief UI timer frequency in Hz (repaints per second). 30 like the
+     *  other Advanced plugins: 60 doubled the window's CPU on the M3. */
+    constexpr int kUITimerHz = 30;
 
     // Curve resolution (number of points for magnitude response)
     /** @brief Number of points used to render magnitude response curves. */
