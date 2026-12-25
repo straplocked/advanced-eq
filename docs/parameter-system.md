@@ -4,10 +4,10 @@ This document describes the complete parameter model used by Advanced EQ, includ
 
 ## Overview
 
-The plugin manages **298 total parameters** through JUCE's `AudioProcessorValueTreeState` (APVTS):
+The plugin manages **522 total parameters** through JUCE's `AudioProcessorValueTreeState` (APVTS):
 
-- **288 band parameters**: 24 bands x 12 parameters per band
-- **10 global parameters**: output gain, pan, processing mode, oversampling, auto-gain, analyzer controls, analog mode
+- **504 band parameters**: 24 bands x 21 parameters per band
+- **18 global parameters**: output, bypass, gain scale, processing mode and quality, analyzer controls, character
 
 All parameters are created in `source/parameters/ParameterLayout.cpp` and registered with the APVTS at construction time.
 
@@ -43,28 +43,36 @@ Global parameters use simple string IDs without the `band_XX_` prefix:
 
 ```
 output_gain, output_pan, process_mode, oversample, auto_gain,
-analyzer_on, analyzer_pre, analyzer_res, analyzer_speed, analog_mode
+analyzer_on, analyzer_pre, analyzer_res, analyzer_speed, analog_mode,
+phase_invert, midi_pc, output_width, lp_quality, gain_scale, gain_q, pan_mode, bypass
 ```
 
 ## Per-Band Parameters (x24)
 
-Each of the 24 bands has 12 parameters:
+Each of the 24 bands has 21 parameters (`BandEditor::allSuffixes()`):
 
 | Suffix | JUCE Type | Range | Default | Unit | Skew | Description |
 |--------|-----------|-------|---------|------|------|-------------|
-| `active` | `AudioParameterBool` | 0/1 | false | -- | -- | Band enabled/bypassed |
+| `active` | `AudioParameterBool` | 0/1 | false | -- | -- | Band in use |
 | `type` | `AudioParameterChoice` | 0-8 | 0 (Bell) | FilterType enum | -- | Filter shape |
 | `freq` | `AudioParameterFloat` | 10-30000 | 1000 | Hz | 0.3 (log) | Center/cutoff frequency |
 | `gain` | `AudioParameterFloat` | -30 to +30 | 0 | dB | linear (step 0.01) | Boost/cut amount |
 | `q` | `AudioParameterFloat` | 0.1-30 | 1.0 | -- | 0.4 (log) | Quality factor |
-| `slope` | `AudioParameterChoice` | 0-8 | 1 (12dB) | slope index | -- | Filter slope |
+| `slope_db` | `AudioParameterFloat` | 0-100 | 12 | dB/oct | linear (step 0.1) | Filter slope. 0-96, above that Brickwall; limited to what the shape can do |
+| `bypass` | `AudioParameterBool` | 0/1 | false | -- | -- | Band keeps its settings but does nothing |
 | `stereo` | `AudioParameterChoice` | 0-4 | 0 (Stereo) | StereoPlacement enum | -- | Stereo routing |
 | `dyn_on` | `AudioParameterBool` | 0/1 | false | -- | -- | Dynamic EQ enabled |
 | `dyn_thresh` | `AudioParameterFloat` | -60 to 0 | -20 | dB | linear (step 0.1) | Dynamic threshold |
 | `dyn_range` | `AudioParameterFloat` | -30 to +30 | 0 | dB | linear (step 0.1) | Dynamic range |
 | `dyn_attack` | `AudioParameterFloat` | 0.1-500 | 10 | ms | 0.35 (log) | Dynamic attack time |
 | `dyn_release` | `AudioParameterFloat` | 1-5000 | 100 | ms | 0.35 (log) | Dynamic release time |
-| `dyn_sc` | `AudioParameterChoice` | 0-1 | 0 (Main) | Main / External | -- | Dynamic detector source. External keys the band from the sidechain bus (Stereo bands: channel-for-channel, surround channels from the key's mid; Left/Right bands: key L/R; Mid/Side bands: key mid/side). Oversampled and delay-compensated with the main path. With no sidechain bus connected it falls back to Main. No UI control yet (host automation only). |
+| `dyn_sc` | `AudioParameterChoice` | 0-1 | 0 (Main) | Main / External | -- | Dynamic detector source. External keys the band from the sidechain bus (Stereo bands: channel-for-channel, surround channels from the key's mid; Left/Right bands: key L/R; Mid/Side bands: key mid/side). Oversampled and delay-compensated with the main path. With no sidechain bus connected it falls back to Main. |
+| `dyn_auto` | `AudioParameterBool` | 0/1 | true | -- | -- | Automatic threshold: follows the usual level the band hears, so half of the range is reached at that level |
+| `dyn_trig` | `AudioParameterChoice` | 0-1 | 0 (Band) | Band / Free | -- | What triggers the dynamics: the band's own range, or `dyn_lo` to `dyn_hi` |
+| `dyn_lo`, `dyn_hi` | `AudioParameterFloat` | 10-30000 | 200, 5000 | Hz | 0.3 (log) | Trigger range |
+| `spectral_on` | `AudioParameterBool` | 0/1 | false | -- | -- | Dynamics only move the frequencies that stick out (`SpectralEngine`). Uses the dynamics settings above |
+| `spectral_density` | `AudioParameterFloat` | 0-100 | 50 | % | linear | How narrow the affected ranges are |
+| `spectral_tilt` | `AudioParameterBool` | 0/1 | true | -- | -- | Weighs the trigger 3 dB/oct towards the highs |
 
 ### Filter Type Enum (Choice Index)
 
@@ -80,21 +88,9 @@ Each of the 24 bands has 12 parameters:
 | 7 | Tilt Shelf | `FilterType::TiltShelf` |
 | 8 | Flat Tilt | `FilterType::FlatTilt` |
 
-### Slope Index Mapping
+### Older sessions and presets
 
-| Index | Display Name | dB/oct Value | Notes |
-|-------|-------------|-------------|-------|
-| 0 | 6 dB/oct | 6 | 1st order, 1 section |
-| 1 | 12 dB/oct | 12 | 2nd order, 1 section (default) |
-| 2 | 18 dB/oct | 18 | 3rd order, 2 sections |
-| 3 | 24 dB/oct | 24 | 4th order, 2 sections |
-| 4 | 36 dB/oct | 36 | 6th order, 3 sections |
-| 5 | 48 dB/oct | 48 | 8th order, 4 sections |
-| 6 | 72 dB/oct | 72 | 12th order, 6 sections |
-| 7 | 96 dB/oct | 96 | 16th order, 8 sections |
-| 8 | Brickwall | 0 (special) | 8 sections, maximum attenuation |
-
-Conversion is handled by `slopeIndexToDBPerOct()` in `FilterTypes.h`.
+`StateMigration` (`source/presets/`) brings states without a `stateVersion` up to date: the slope used to be a menu index (`slope`), cuts ignored their Q, thresholds were always manual, and spectral bands had a threshold and range of their own. Shelves steeper than 12 dB/oct, 18 dB/oct and Brickwall cuts, high cuts near 20 kHz and spectral bands sound different from version 1; everything else loads unchanged.
 
 ### Stereo Placement Index
 
@@ -120,17 +116,24 @@ Several parameters use JUCE's `NormalisableRange` skew factor for logarithmic sc
 | ID | JUCE Type | Range | Default | Unit | Description |
 |----|-----------|-------|---------|------|-------------|
 | `output_gain` | `AudioParameterFloat` | -30 to +30 | 0 | dB | Master output gain |
-| `output_pan` | `AudioParameterFloat` | -1 to +1 | 0 | -- | Output stereo pan (reserved) |
+| `output_pan` | `AudioParameterFloat` | -1 to +1 | 0 | -- | Output pan, left/right or mid/side (`pan_mode`) |
 | `process_mode` | `AudioParameterChoice` | 0-2 | 0 | ProcessingMode | Zero Latency / Natural Phase / Linear Phase |
-| `oversample` | `AudioParameterChoice` | 0-2 | 0 | -- | 1x / 2x / 4x oversampling (reserved) |
-| `auto_gain` | `AudioParameterBool` | 0/1 | false | -- | Auto gain compensation (reserved) |
+| `oversample` | `AudioParameterChoice` | 0-2 | 0 | -- | 1x / 2x / 4x oversampling, Zero Latency mode only |
+| `auto_gain` | `AudioParameterBool` | 0/1 | false | -- | Auto gain compensation |
 | `analyzer_on` | `AudioParameterBool` | 0/1 | true | -- | Enable spectrum analyzer |
 | `analyzer_pre` | `AudioParameterBool` | 0/1 | false | -- | Show pre-EQ spectrum |
-| `analyzer_res` | `AudioParameterChoice` | 0-3 | 2 (High) | -- | Analyzer resolution: Low/Normal/High/Max (reserved) |
+| `analyzer_res` | `AudioParameterChoice` | 0-3 | 2 (High) | -- | Analyzer resolution: Low/Normal/High/Max |
 | `analyzer_speed` | `AudioParameterFloat` | 0-1 | 0.7 | -- | Analyzer smoothing coefficient |
 | `analog_mode` | `AudioParameterChoice` | 0-3 | 0 (Clean) | -- | Character mode: Clean / Smooth / Vintage / Aggressive |
+| `phase_invert` | `AudioParameterBool` | 0/1 | false | -- | Polarity |
+| `midi_pc` | `AudioParameterBool` | 0/1 | false | -- | MIDI program changes pick presets |
+| `output_width` | `AudioParameterFloat` | 0-2 | 1 | -- | Stereo width |
+| `lp_quality` | `AudioParameterChoice` | 0-4 | 1 (Medium) | -- | Resolution of Linear Phase (Low to Maximum) and of spectral bands (Low to High) |
+| `gain_scale` | `AudioParameterFloat` | 0-200 | 100 | % | Scales the gain and dynamic range of every band |
+| `gain_q` | `AudioParameterBool` | 0/1 | false | -- | Bells get narrower as their gain grows |
+| `pan_mode` | `AudioParameterChoice` | 0-1 | 0 | -- | Pan left/right or mid/side |
+| `bypass` | `AudioParameterBool` | 0/1 | false | -- | The host's bypass, delay-compensated |
 
-Parameters marked "(reserved)" are defined in the layout but not yet fully implemented in the DSP engine.
 
 ## Lock-Free Audio Thread Access
 
@@ -143,21 +146,7 @@ The `BandParameterAttachment` class is the bridge between the APVTS (owned by th
 #### Initialization (Message Thread, Once)
 
 ```cpp
-void init (int bandIndex, juce::AudioProcessorValueTreeState& apvts)
-{
-    rawActive     = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kActive));
-    rawType       = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kType));
-    rawFreq       = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kFrequency));
-    rawGain       = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kGain));
-    rawQ          = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kQ));
-    rawSlope      = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kSlope));
-    rawStereo     = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kStereo));
-    rawDynEnabled = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynEnabled));
-    rawDynThresh  = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynThresh));
-    rawDynRange   = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynRange));
-    rawDynAttack  = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynAttack));
-    rawDynRelease = apvts.getRawParameterValue (ParamIDs::bandParam (bandIndex, ParamIDs::kDynRelease));
-}
+void init (int bandIndex, juce::AudioProcessorValueTreeState& apvts);    // one getRawParameterValue() per parameter
 ```
 
 `getRawParameterValue()` returns a `std::atomic<float>*` that points directly into the APVTS's internal storage. These pointers are stable for the lifetime of the APVTS.
@@ -165,29 +154,13 @@ void init (int bandIndex, juce::AudioProcessorValueTreeState& apvts)
 #### Audio Thread Read (Every processBlock)
 
 ```cpp
-BandParameters getCurrentParameters() const
-{
-    BandParameters params;
-    params.active           = rawActive->load() > 0.5f;
-    params.type             = static_cast<FilterType> ((int) rawType->load());
-    params.frequency        = rawFreq->load();
-    params.gain             = rawGain->load();
-    params.q                = rawQ->load();
-    params.slopeDBPerOct    = slopeIndexToDBPerOct ((int) rawSlope->load());
-    params.stereoPlacement  = static_cast<StereoPlacement> ((int) rawStereo->load());
-    params.dynamicEnabled   = rawDynEnabled->load() > 0.5f;
-    params.dynamicThreshold = rawDynThresh->load();
-    params.dynamicRange     = rawDynRange->load();
-    params.dynamicAttack    = rawDynAttack->load();
-    params.dynamicRelease   = rawDynRelease->load();
-    return params;
-}
+BandParameters getCurrentParameters() const;
 ```
 
 This produces a `BandParameters` struct with:
 - **Zero heap allocations**: The struct is stack-allocated and returned by value
 - **Lock-free reads**: Each `load()` is an atomic read (default `memory_order_seq_cst` from JUCE's `std::atomic<float>`)
-- **Type conversions**: Choice parameters are cast from float to int, then to enum. Bool parameters are threshold-compared against 0.5. The slope index is converted to dB/oct via `slopeIndexToDBPerOct()`.
+- **Type conversions**: Choice parameters are cast from float to int, then to enum. Bool parameters are threshold-compared against 0.5. A bypassed band is reported as inactive, and the gain scale is already applied.
 
 ### Global Parameter Access
 
@@ -238,7 +211,7 @@ These are dynamically re-created when the selected band changes via `setSelected
 | Widget | Attachment Type | Parameter ID Pattern |
 |--------|----------------|---------------------|
 | `typeSelector` | `ComboBoxAttachment` | `band_XX_type` |
-| `slopeSelector` | `ComboBoxAttachment` | `band_XX_slope` |
+| `slopeControl` | `SliderAttachment` | `band_XX_slope_db` |
 | `stereoSelector` | `ComboBoxAttachment` | `band_XX_stereo` |
 | `freqSlider` | `SliderAttachment` | `band_XX_freq` |
 | `gainSlider` | `SliderAttachment` | `band_XX_gain` |
@@ -299,37 +272,19 @@ if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
     apvts.replaceState (juce::ValueTree::fromXml (*xml));  // Replace entire state
 ```
 
-The `replaceState()` call atomically updates all 298 parameters simultaneously, triggering any active UI attachments to refresh their displayed values.
+The `replaceState()` call atomically updates all 522 parameters simultaneously, triggering any active UI attachments to refresh their displayed values.
 
 ## BandParameters Struct
 
 The `BandParameters` struct (defined in `source/dsp/EqBand.h`) is the plain-data transfer object between the parameter system and the DSP engine:
 
-```cpp
-struct BandParameters
-{
-    bool active = false;
-    FilterType type = FilterType::Bell;
-    float frequency = 1000.0f;
-    float gain = 0.0f;
-    float q = 1.0f;
-    int slopeDBPerOct = 12;
-    StereoPlacement stereoPlacement = StereoPlacement::Stereo;
-
-    // Dynamic EQ (Phase 8, reserved)
-    bool dynamicEnabled = false;
-    float dynamicThreshold = -20.0f;
-    float dynamicRange = 0.0f;
-    float dynamicAttack = 10.0f;
-    float dynamicRelease = 100.0f;
-};
-```
+See `EqBand.h` for its fields.
 
 This struct is created on the stack by `BandParameterAttachment::getCurrentParameters()` and passed by const reference to `EqBand::updateParameters()`. It contains no pointers, no allocations, and no virtual methods -- just plain data suitable for audio-thread use.
 
 ## Parameter Version Tagging
 
-All parameters are created with version number 1 in their `ParameterID`:
+Every `ParameterID` has a version number: 1 for the parameters of the first version, 2 for those added since:
 
 ```cpp
 juce::ParameterID { ParamIDs::bandParam (i, ParamIDs::kFrequency), 1 }

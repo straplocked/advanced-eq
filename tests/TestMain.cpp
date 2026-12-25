@@ -15,8 +15,16 @@ int main (int argc, char** argv)
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
 
+    // Arguments: parts of the names of the tests to run
     if (argc > 1)
-        runner.runTestsInCategory (argv[1]);
+    {
+        juce::Array<juce::UnitTest*> chosen;
+        for (auto* test : juce::UnitTest::getTestsInCategory ("AdvancedEQ"))
+            for (int i = 1; i < argc; ++i)
+                if (test->getName().containsIgnoreCase (argv[i]))
+                    chosen.addIfNotAlreadyThere (test);
+        runner.runTests (chosen);
+    }
     else
         runner.runTestsInCategory ("AdvancedEQ");
 

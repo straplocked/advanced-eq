@@ -6,38 +6,23 @@
 
 #include "EqBand.h"
 #include <cmath>
+#include <utility>
 
-void EqBand::prepare (double sr, int maxBlockSize)
+void EqBand::prepare (double sr)
 {
-    sampleRate = sr;
-
-    for (auto& f : filters)
-        f.prepare (sr);
-    for (auto& f : oldFilters)
-        f.prepare (sr);
-
-    fadeStep = (float) (1.0 / (kFadeSeconds * sr));
-    typeFade = 1.0f;
     running = false;
+    setProcessingRate (sr);
+}
 
-    smoothedFreq.reset (sr, 0.02);  // 20ms smoothing
-    smoothedGain.reset (sr, 0.02);
-    smoothedQ.reset (sr, 0.02);
-    proportionalQ.reset (sr, 0.02);
-
-    for (auto& e : envFollowers)
-        e.prepare (sr);
-    for (auto& d : dynamicProcs)
-        d.prepare (sr);
+void EqBand::prepareDetectors()
+{
     for (auto& d : detectors)
-        d.prepare (sr);
-    detectorFreq = -1.0f; // force re-configuration at the new rate
+        d.prepare (sampleRate);
+    for (auto& d : detectorHighCuts)
+        d.prepare (sampleRate);
+    detectorFreq = detectorHighFreq = -1.0f;    // configure again at the new rate
     if (dynamicEnabled)
         configureDetector (currentParams);
-    // Allocate for the largest oversampled block (4x) up front so the
-    // oversampling factor can change later without allocating.
-    for (auto& sp : spectralProcs)
-        sp.prepare (sr, maxBlockSize * 4);
 }
 
 void EqBand::configureDetector (const BandParameters& p)
@@ -47,6 +32,24 @@ void EqBand::configureDetector (const BandParameters& p)
     FilterType detType = FilterType::BandPass;
     double detQ = juce::jlimit (0.5, 8.0, (double) p.q);
     detectorBroadband = false;
+
+    const bool wasFree = std::exchange (detectorFree, p.freeTrigger);
+    if (detectorFree)
+    {
+        if (wasFree && p.triggerLow == detectorFreq && p.triggerHigh == detectorHighFreq)
+            return;
+
+        detectorType = FilterType::HighPass;
+        detectorFreq = p.triggerLow;
+        detectorHighFreq = p.triggerHigh;
+        for (auto& d : detectors)
+            d.setParameters (FilterType::HighPass, p.triggerLow, 0.7071, 0.0);
+        for (auto& d : detectorHighCuts)
+            d.setParameters (FilterType::LowPass, p.triggerHigh, 0.7071, 0.0);
+        return;
+    }
+    if (wasFree)
+        detectorFreq = -1.0f;
 
     switch (p.type)
     {
@@ -94,19 +97,10 @@ void EqBand::setProcessingRate (double sr)
         e.prepare (sr);
     for (auto& d : dynamicProcs)
         d.prepare (sr);
-    for (auto& d : detectors)
-        d.prepare (sr);
-    detectorFreq = -1.0f; // force re-configuration at the new rate
-    if (dynamicEnabled)
-        configureDetector (currentParams);
-    for (auto& sp : spectralProcs)
-        sp.setSampleRate (sr);
+    prepareDetectors();
 
-    // Re-apply the current parameters at the new rate
     if (active)
-        for (auto& f : filters)
-            f.setParameters (filterType, smoothedFreq.getCurrentValue(), smoothedQ.getCurrentValue(),
-                             smoothedGain.getCurrentValue(), slope);
+        configureFilters();
 }
 
 void EqBand::reset()
@@ -119,41 +113,24 @@ void EqBand::reset()
         d.reset();
     for (auto& d : detectors)
         d.reset();
-    for (auto& sp : spectralProcs)
-        sp.reset();
+    for (auto& d : detectorHighCuts)
+        d.reset();
     typeFade = 1.0f;
     running = false;
 }
 
-void EqBand::setCharacterMode (int mode)
+void EqBand::setProportionalQ (float amount)
 {
-    // Proportional Q: bells tighten as their gain increases, like analog EQs
-    const float amount = mode == 0 ? 0.0f : mode == 3 ? 0.7f : 0.4f;
     if (running)
         proportionalQ.setTargetValue (amount);
     else
         proportionalQ.setCurrentAndTargetValue (amount);
 }
 
-void EqBand::setSpectralDynamics (bool enabled, float threshold, float range, float ratio)
-{
-    spectralEnabled = enabled;
-    spectralThreshold = threshold;
-    spectralRange = range;
-    spectralRatio = ratio;
-
-    for (auto& sp : spectralProcs)
-    {
-        sp.setParameters (threshold, range, ratio);
-        if (enabled)
-            sp.setBandRegion (currentParams.type, currentParams.frequency, currentParams.q);
-    }
-}
-
 void EqBand::adoptParameters()
 {
     filterType = currentParams.type;
-    slope = currentParams.slopeDBPerOct;
+    slope = currentParams.slope;
     stereoPlacement = currentParams.stereoPlacement;
     smoothedFreq.setCurrentAndTargetValue (currentParams.frequency);
     smoothedGain.setCurrentAndTargetValue (currentParams.gain);
@@ -168,10 +145,17 @@ void EqBand::configureFilters()
     float q = smoothedQ.getCurrentValue();
 
     if (filterType == FilterType::Bell)
-        q *= 1.0f + proportionalQ.getCurrentValue() * std::abs (gain) / 30.0f;
+        q = tightenQ (q, gain, proportionalQ.getCurrentValue());
 
-    for (auto& f : filters)
-        f.setParameters (filterType, freq, q, gain, slope);
+    setCoefficients (freq, q, gain);
+}
+
+void EqBand::setCoefficients (float freq, float q, float gain)
+{
+    configuredGain = gain;
+    filters[0].setParameters (filterType, freq, q, gain, slope);
+    for (int ch = 1; ch < numChannelsInUse; ++ch)
+        filters[(size_t) ch].copyCoefficientsFrom (filters[0]);
 }
 
 void EqBand::startDynamics()
@@ -183,6 +167,8 @@ void EqBand::startDynamics()
         d.reset();
     for (auto& d : detectors)
         d.reset();
+    for (auto& d : detectorHighCuts)
+        d.reset();
 }
 
 void EqBand::updateParameters (const BandParameters& params)
@@ -190,12 +176,13 @@ void EqBand::updateParameters (const BandParameters& params)
     currentParams = params;
     active = params.active;
 
-    if (params.dynamicEnabled != dynamicEnabled)
+    const bool wantsDynamics = params.dynamicEnabled && ! params.spectral;
+    if (wantsDynamics != dynamicEnabled)
     {
-        if (params.dynamicEnabled && ! dynamicReleasing)
+        if (wantsDynamics && ! dynamicReleasing)
             startDynamics();
-        dynamicReleasing = ! params.dynamicEnabled && running;
-        dynamicEnabled = params.dynamicEnabled;
+        dynamicReleasing = ! wantsDynamics && running;
+        dynamicEnabled = wantsDynamics;
     }
 
     if (dynamicEnabled)
@@ -210,6 +197,7 @@ void EqBand::updateParameters (const BandParameters& params)
         }
         for (auto& d : dynamicProcs)
         {
+            d.setAutoThreshold (params.autoThreshold);
             d.setThreshold (params.dynamicThreshold);
             d.setRange (params.dynamicRange);
         }
@@ -231,13 +219,13 @@ void EqBand::updateParameters (const BandParameters& params)
 
     // A new type or slope crossfades from the old filter. A change during a
     // crossfade waits for the next block after it.
-    if ((params.type != filterType || params.slopeDBPerOct != slope) && typeFade >= 1.0f)
+    if ((params.type != filterType || params.slope != slope) && typeFade >= 1.0f)
     {
         for (int ch = 0; ch < numChannelsInUse; ++ch)
             oldFilters[(size_t) ch] = filters[(size_t) ch];
         typeFade = 0.0f;
         filterType = params.type;
-        slope = params.slopeDBPerOct;
+        slope = params.slope;
     }
 
     smoothedFreq.setTargetValue (params.frequency);
@@ -248,7 +236,13 @@ void EqBand::updateParameters (const BandParameters& params)
 
 void EqBand::beginBlock (bool included, int channels, bool jump)
 {
-    numChannelsInUse = juce::jlimit (1, kMaxChannels, channels);
+    channels = juce::jlimit (1, kMaxChannels, channels);
+    if (channels != numChannelsInUse)
+    {
+        numChannelsInUse = channels;
+        for (int ch = 1; ch < channels; ++ch)
+            filters[(size_t) ch].copyCoefficientsFrom (filters[0]);
+    }
     const bool wanted = active && included;
 
     if (running && ! jump)
@@ -266,11 +260,7 @@ void EqBand::beginBlock (bool included, int channels, bool jump)
     adoptParameters();
     configureFilters();
     for (int ch = 0; ch < numChannelsInUse; ++ch)
-    {
         filters[(size_t) ch].reset();
-        if (spectralEnabled)
-            spectralProcs[(size_t) ch].reset();
-    }
     startDynamics();
     dynamicReleasing = false;
     typeFade = 1.0f;
@@ -284,13 +274,6 @@ void EqBand::process (juce::AudioBuffer<float>& buffer, int numSamples)
         return;
 
     const int numChannels = juce::jmin (buffer.getNumChannels(), kMaxChannels);
-
-    // Spectral dynamics: STFT per-bin dynamics confined to the band's
-    // region, followed by the band's normal (static) filter. Previously
-    // this replaced the band filter entirely and compressed every bin.
-    if (spectralEnabled)
-        for (int ch = 0; ch < numChannels; ++ch)
-            spectralProcs[(size_t) ch].process (buffer.getWritePointer (ch), numSamples);
 
     // External sidechain: detector channel per main channel
     const bool external = currentParams.externalSidechain && sidechainChannels != nullptr
@@ -335,7 +318,7 @@ void EqBand::run (float* const* data, const float* const* keys, int numChannels,
 
         const float tightening = proportionalQ.getNextValue();
         if (filterType == FilterType::Bell)
-            q *= 1.0f + tightening * std::abs (gain) / 30.0f;
+            q = tightenQ (q, gain, tightening);
 
         // Dynamic gain modulation, averaged across the channels
         if (dynamic)
@@ -355,9 +338,8 @@ void EqBand::run (float* const* data, const float* const* keys, int numChannels,
 
         // Recompute coefficients every kCoeffUpdateInterval samples
         // (tan/pow per section per channel was done every sample).
-        if ((i % kCoeffUpdateInterval) == 0)
-            for (int ch = 0; ch < numChannels; ++ch)
-                filters[(size_t) ch].setParameters (filterType, freq, q, gain, slope);
+        if ((i % kCoeffUpdateInterval) == 0 && (isSmoothing || std::abs (gain - configuredGain) > kInaudibleDb))
+            setCoefficients (freq, q, gain);
 
         if (! isFading)
         {

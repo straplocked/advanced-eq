@@ -54,12 +54,19 @@ private:
     juce::TextButton fullscreenButton { juce::String::charToString (0x2922) }; // ⤢
     juce::Slider outputGainSlider;
     juce::Slider outputWidthSlider;
+    juce::Slider outputPanSlider;
+    juce::Slider gainScaleSlider;
     juce::Label outputGainLabel;
     juce::Label outputWidthLabel;
+    juce::Label outputPanLabel;
+    juce::Label gainScaleLabel;
+    juce::TextButton bypassButton { "Bypass" };
 
     // Attachments
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outputGainAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outputWidthAttachment;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> knobAttachments;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    std::unique_ptr<juce::ParameterAttachment> autoGainAttachment, panModeAttachment;   // for the knob names
+    void toggleParameter (const char* id);
 
     void showSaveDialog();
     void updatePresetName();

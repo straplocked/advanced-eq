@@ -3,7 +3,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Build](https://github.com/straplocked/advanced-eq/actions/workflows/build.yml/badge.svg)](https://github.com/straplocked/advanced-eq/actions/workflows/build.yml)
 
-An open-source parametric equalizer audio plugin built with [JUCE 8](https://juce.com/). Features 24 bands, 9 filter types, 10 slope options, dynamic EQ, linear/natural/zero-latency phase modes, EQ matching, spectrum grab, surround/Atmos support, MIDI learn, and a real-time spectrum analyzer.
+An open-source parametric equalizer audio plugin built with [JUCE 8](https://juce.com/). Features 24 bands, 10 filter types, any slope up to brickwall, dynamic and spectral EQ, all EQs of a session in one window, linear/natural/zero-latency phase modes, EQ matching, spectrum grab, surround/Atmos support, MIDI learn, and a real-time spectrum analyzer.
 
 ![Advanced EQ](docs/images/plugin-screenshot.png)
 
@@ -11,14 +11,18 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 
 ### Core EQ Engine
 - **24-band parametric EQ** with interactive curve display
-- **9 filter types:** Bell, Low Shelf, High Shelf, Low Pass, High Pass, Notch, Band Pass, Tilt Shelf, Flat Tilt
-- **10 slope options:** 6, 12, 18, 24, 36, 48, 72, 96 dB/oct, and Brickwall
+- **10 filter types:** Bell, Low Shelf, High Shelf, Low Pass, High Pass, Notch, Band Pass, Tilt Shelf, Flat Tilt, All Pass
+- **Any slope** from 0 to 96 dB/oct in steps of 0.1, for every shape but Flat Tilt, plus Brickwall cuts
 - **Oversampling:** 1x, 2x, and 4x modes for reduced aliasing
-- **3 processing modes:** Zero Latency (IIR), Natural Phase (mixed-phase FIR), Linear Phase (symmetric FIR)
+- **3 processing modes:** Zero Latency, Natural Phase (the analog filters' magnitude and phase, 320 samples), Linear Phase (five resolutions)
+- **Gain scale** from 0 to 200 % for all bands at once, and optional gain-Q interaction
 - **Auto gain compensation:** maintains perceived loudness across EQ adjustments
 
 ### Dynamic EQ
 - **Per-band dynamics** with envelope follower and bidirectional gain modulation
+- **Automatic threshold** that follows the music, or set it by hand
+- **Free trigger range:** let a band react to other frequencies than its own, from the track or the sidechain, and listen to them
+- **Spectral mode:** only the frequencies that stick out within the band are turned down, with adjustable density and tilt
 - **Configurable attack/release** with frequency-adaptive time constants
 - **Threshold and range controls** for compression (negative range) and expansion (positive range)
 
@@ -34,6 +38,9 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Phase inversion** toggle
 
 ### Workflow
+- **All EQs** -- the EQ of every track side by side, with spectrum and clashes. Move, add, bypass and remove bands on any of them from one window; filter by track name, pin, zoom
+- **Whole bands:** bypass, split into left/right or mid/side, invert, copy and paste between EQs
+- **Zoom** into the frequency axis by dragging its scale
 - **Undo/Redo** with Cmd+Z / Cmd+Shift+Z keyboard shortcuts
 - **A/B comparison** with state snapshot toggle and copy
 - **Band solo** monitor mode for isolating individual band contributions
@@ -58,11 +65,13 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | ![Three bands](docs/images/overnight-eq-bands.png) | ![Dragging a band](docs/images/overnight-eq-drag.gif) |
 | A 24 dB/oct high-pass at 40 Hz, a +5 dB bell at 2.5 kHz and a +3 dB high shelf at 9 kHz, with the pre/post analyzer. | Dragging the bell's node: frequency and gain follow the mouse, the readout and band controls update live. |
 | ![Linear Phase](docs/images/overnight-eq-linear-phase-menu.png) | ![Dynamic band](docs/images/overnight-eq-dynamic-band.png) |
-| Processing mode set to Linear Phase. | A dynamic bell at 250 Hz (Dyn on, threshold -40 dB, range -9 dB). The curve shows the static setting; the display does not draw the dynamic gain. |
+| Processing mode set to Linear Phase. | A dynamic bell at 250 Hz (Dyn on, threshold -40 dB, range -9 dB). The curve shows what the band does right now, the line under the dot its range. |
 | ![Modifiers](docs/images/eq-modifiers-wheel-drag.gif) | ![Cheat sheet](docs/images/eq-modifiers-cheat-sheet.png) |
 | Wheel for Q, Ctrl/Cmd + wheel for gain, Alt/Opt-drag locked to frequency, Ctrl/Cmd-drag for Q, Shift-drag for fine moves (`tools/capture_modifiers.sh`). | The in-plugin mouse and keyboard cheat sheet (`?`). |
-| ![Track clashes](docs/images/eq-track-clashes.png) | |
-| Track clashes: four tracks play, the purple line is the loudest of the others, red is where they mask each other (`tools/capture_clashes.sh`). | |
+| ![Track clashes](docs/images/eq-track-clashes.png) | ![All EQs](docs/images/eq-all-eqs.gif) |
+| Track clashes: four tracks play, the purple line is the loudest of the others, red is where they mask each other (`tools/capture_clashes.sh`). | All EQs: moving a band of the vocal's EQ from the guitar's window (`tools/capture_features.sh`). |
+| ![Spectral band](docs/images/eq-spectral.gif) | ![Zoom](docs/images/eq-zoom.gif) |
+| A spectral band at 880 Hz turns down a whistling tone and leaves the rest. | Zooming with the frequency scale. |
 
 ## Plugin Formats
 
@@ -164,9 +173,9 @@ ProcessingChain  (mode: IIR / Natural Phase / Linear Phase)
     |       |--- [Band Solo monitor filter]
     |       '--- [Analog Mode: saturation / crosstalk / noise floor]
     |
-    |--- Natural Phase Mode (FIR, mixed-phase, ~23ms latency)
+    |--- Natural Phase Mode (FIR, analog phase, 320 samples)
     |
-    '--- Linear Phase Mode (FIR, symmetric, ~93ms latency)
+    '--- Linear Phase Mode (FIR, symmetric, 1024 to 65536 samples)
     |
     v
 [Auto Gain Compensation]
@@ -184,9 +193,9 @@ ProcessingChain  (mode: IIR / Natural Phase / Linear Phase)
 Audio Output
 ```
 
-**DSP engine:** Cytomic TPT (Topology-Preserving Transform) state variable filters, cascaded for higher-order slopes with Butterworth pole placement.
+**DSP engine:** Cytomic TPT (Topology-Preserving Transform) state variable filters, cascaded for higher-order slopes and matched to the analog filters up to Nyquist.
 
-**Parameter system:** 298 parameters (24 bands x 12 + 10 global) with lock-free atomic reads on the audio thread via `BandParameterAttachment`.
+**Parameter system:** 522 parameters (24 bands x 21 + 18 global) with lock-free atomic reads on the audio thread via `BandParameterAttachment`.
 
 **UI:** Timer-driven at 30 Hz. Lock-free `TripleBuffer` transfers FFT data from the audio thread to the UI thread.
 
@@ -205,7 +214,8 @@ advanced-eq/
 │   │   ├── EqBand               # Single EQ band (N-channel, dynamic EQ)
 │   │   ├── ProcessingChain      # Orchestrates all 24 bands + oversampling
 │   │   ├── LinearPhaseEngine    # FIR convolution (linear phase mode)
-│   │   ├── NaturalPhaseEngine   # Mixed-phase FIR (natural phase mode)
+│   │   ├── NaturalPhaseEngine   # Analog-phase FIR (natural phase mode)
+│   │   ├── SpectralEngine       # STFT stage for spectral bands
 │   │   ├── EnvelopeFollower     # Ballistic peak/RMS envelope detector
 │   │   ├── DynamicProcessor     # Bidirectional dynamic gain computation
 │   │   ├── EQMatcher            # Spectrum matching algorithm
@@ -224,6 +234,7 @@ advanced-eq/
 │   │   ├── PresetManager        # Load/save/navigate presets
 │   │   ├── FactoryPresets       # 57 built-in presets
 │   │   └── PresetData           # Preset data structures
+│   ├── link/EqLink              # Shows and edits the EQs of other tracks
 │   ├── midi/                    # MIDI integration
 │   │   └── MidiLearnManager     # CC-to-parameter mapping with learn mode
 │   ├── ui/                      # User interface
@@ -231,7 +242,7 @@ advanced-eq/
 │   │   │   ├── EqCurveDisplay   # Interactive EQ curve + spectrum grab
 │   │   │   ├── HeaderToolbar    # Presets, mode, undo/redo, A/B, match
 │   │   │   ├── BottomControlStrip  # Band parameter + dynamic EQ knobs
-│   │   │   ├── BandControlPanel # Filter type/slope selector
+│   │   │   ├── AllEqsPanel      # The EQs of all tracks side by side
 │   │   │   ├── EQMatchPanel     # EQ Match workflow UI
 │   │   │   ├── LevelMeter       # Peak + RMS output meter
 │   │   │   └── PianoOverlay     # Note name markers on frequency axis

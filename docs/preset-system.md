@@ -190,7 +190,7 @@ juce::File PresetManager::getUserPresetsDirectory() const
 
 ### File Format
 
-User presets are stored as the raw XML serialization of the APVTS `ValueTree`. This captures all 298 parameters exactly. The format is the same as `getStateInformation()` produces, but written directly to a file rather than compressed to binary.
+User presets are stored as the raw XML serialization of the APVTS `ValueTree`. This captures all 522 parameters exactly. The format is the same as `getStateInformation()` produces, but written directly to a file rather than compressed to binary.
 
 Example filename: `My Vocal EQ.xml`
 
@@ -274,7 +274,7 @@ When a user preset is applied (`isFactory == false` and `sourceFile` exists):
 5. Notify listeners
 ```
 
-The key difference from factory presets: user presets restore the **entire** APVTS state (all 298 parameters simultaneously), including any parameters that factory presets don't explicitly set (like dynamic EQ settings, analyzer settings, etc.).
+The key difference from factory presets: user presets restore the **entire** APVTS state (all 522 parameters simultaneously), including any parameters that factory presets don't explicitly set (like dynamic EQ settings, analyzer settings, etc.).
 
 ### Save User Preset
 
@@ -495,7 +495,7 @@ PresetManager::applyPreset(index)
     |   Load XML from sourceFile
     |       |
     |       v
-    |   apvts.replaceState(newState) -- Replace all 298 parameters at once
+    |   apvts.replaceState(newState) -- Replace all 522 parameters at once
     |
     v
 currentIndex = presetIndex

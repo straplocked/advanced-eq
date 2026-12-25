@@ -18,8 +18,8 @@ sleep 1
 host_pid=$!
 trap 'kill $host_pid $xvfb_pid 2>/dev/null || true' EXIT
 sleep 4
-xdotool mousemove 664 645 click 1; sleep 7      # Clashes
+xdotool mousemove 690 645 click 1; sleep 7      # Clashes
 xdotool mousemove 900 140 click 1               # the worst one
-xdotool mousemove 1090 5; sleep 1
+xdotool mousemove 1099 30; sleep 1
 import -window root "$out/eq-track-clashes.png"
 echo "$out/eq-track-clashes.png"

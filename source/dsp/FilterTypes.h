@@ -63,62 +63,89 @@ enum class StereoPlacement
  * @brief Global processing latency mode for the plugin.
  *
  * Selects the DSP engine variant that trades latency for phase accuracy.
- * Currently only ZeroLatency is implemented; NaturalPhase and LinearPhase
- * are reserved for future phases of development.
  */
 enum class ProcessingMode
 {
     ZeroLatency = 0, ///< Minimum-phase IIR processing with zero added latency.
-    NaturalPhase,    ///< Mixed-phase mode (planned); reduced pre-ringing compared to linear phase.
-    LinearPhase      ///< FIR-based linear-phase mode (planned); zero phase distortion at the cost of latency.
-};
-
-// Slope in dB/oct to number of biquad sections
-
-/**
- * @brief Convert a slope menu index (0-8) to the corresponding dB/octave value.
- *
- * The mapping is: 0 -> 6, 1 -> 12, 2 -> 18, 3 -> 24, 4 -> 36, 5 -> 48,
- * 6 -> 72, 7 -> 96, 8 -> 0 (brickwall). Out-of-range indices default to 12 dB/oct.
- *
- * @param index  Zero-based slope menu index.
- * @return       Slope value in dB per octave (0 denotes brickwall).
- */
-inline int slopeIndexToDBPerOct (int index)
-{
-    constexpr int slopes[] = { 6, 12, 18, 24, 36, 48, 72, 96, 0 }; // 0 = brickwall
-    return (index >= 0 && index < 9) ? slopes[index] : 12;
-}
-
-/**
- * @brief Information about how many SVF sections are required for a given slope
- *        and whether the final section must operate in first-order mode.
- */
-struct SlopeInfo
-{
-    int numSections;          // Total SVF sections needed
-    bool lastIsFirstOrder;    // True if the last section should be first-order (odd order)
+    NaturalPhase,    ///< FIR with the magnitude and phase of the analog filters, for a short delay.
+    LinearPhase      ///< FIR with no phase shift at all, for a longer delay.
 };
 
 /**
- * @brief Determine the SVF section count and first-order tail flag for a given slope.
- *
- * For slopes that correspond to an even filter order (12, 24, 48, 96 dB/oct),
- * all sections are second-order. For odd orders (6, 18, 36, 72 dB/oct),
- * the final section is switched to first-order mode to achieve the correct
- * overall slope. The special value 0 (brickwall) maps to 8 second-order
- * sections (96 dB/oct equivalent).
- *
- * Filter order N = dbPerOct / 6. Number of sections = ceil(N / 2).
- *
- * @param dbPerOct  Slope in dB per octave (6, 12, 18, 24, 36, 48, 72, 96, or 0 for brickwall).
- * @return          SlopeInfo with section count and first-order flag.
+ * Filter slopes. A slope is any number of dB/oct from 0 to 96, plus Brickwall
+ * for the cut filters. The parameter is one continuous range: its top end is
+ * Brickwall.
  */
-inline SlopeInfo getSlopeInfo (int dbPerOct)
+namespace Slope
 {
-    if (dbPerOct == 0) return { 8, false };    // Brickwall: 8 second-order sections
-    int order = dbPerOct / 6;                  // 6->1, 12->2, 18->3, 24->4, etc.
-    bool isOdd = (order % 2) != 0;
-    int sections = (order + 1) / 2;            // Ceiling division by 2
-    return { sections, isOdd };
+    constexpr double kMax = 96.0;
+    constexpr double kBrickwall = 100.0;      ///< The parameter value that means Brickwall.
+    constexpr double kDefault = 12.0;
+
+    inline bool isBrickwall (double slope) { return slope > 98.0; }
+
+    /** The slopes offered in menus and by the wheel. */
+    constexpr double kSteps[] = { 6.0, 12.0, 18.0, 24.0, 30.0, 36.0, 48.0, 72.0, 96.0, kBrickwall };
+    constexpr int kNumSteps = 10;
+
+    /** Slope of the menu index that older sessions and presets stored. */
+    inline double fromLegacyIndex (int index)
+    {
+        constexpr double slopes[] = { 6.0, 12.0, 18.0, 24.0, 36.0, 48.0, 72.0, 96.0, kBrickwall };
+        return index >= 0 && index < 9 ? slopes[index] : kDefault;
+    }
+
+    /** The slope never applied to these shapes in older versions. */
+    inline bool wasIgnoredBefore (FilterType type)
+    {
+        return type != FilterType::HighPass && type != FilterType::LowPass
+            && type != FilterType::LowShelf && type != FilterType::HighShelf;
+    }
+
+    /** Gentlest slope of a shape. */
+    inline double minimumFor (FilterType type)
+    {
+        if (type == FilterType::Bell || type == FilterType::Notch)
+            return 12.0;
+        if (type == FilterType::HighPass || type == FilterType::LowPass || type == FilterType::BandPass)
+            return 0.0;
+        return 6.0;
+    }
+
+    /** Only the cut filters have a brickwall. */
+    inline double maximumFor (FilterType type)
+    {
+        return type == FilterType::HighPass || type == FilterType::LowPass ? kBrickwall : kMax;
+    }
+
+    inline double clampFor (FilterType type, double slope)
+    {
+        const double low = minimumFor (type), high = maximumFor (type);
+        if (isBrickwall (slope))
+            return high;
+        slope = slope > kMax ? kMax : slope;
+        return slope < low ? low : slope;
+    }
+
+    /** The next menu step up or down, starting from any slope. */
+    inline double step (FilterType type, double slope, int direction)
+    {
+        slope = clampFor (type, slope);
+        if (direction > 0)
+        {
+            for (double s : kSteps)
+                if (s > slope + 0.01)
+                    return clampFor (type, s);
+        }
+        else if (direction < 0)
+        {
+            for (int i = kNumSteps; --i >= 0;)
+                if (kSteps[i] < slope - 0.01)
+                    return clampFor (type, kSteps[i]);
+        }
+        return slope;
+    }
+
+    /** False for shapes that have no use for a slope. */
+    inline bool appliesTo (FilterType type) { return type != FilterType::FlatTilt; }
 }

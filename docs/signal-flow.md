@@ -333,9 +333,9 @@ This guarantees that the UI thread always sees a complete, consistent frame of F
 The plugin reports its latency dynamically via `setLatencySamples()` based on the active processing mode:
 
 - **Zero Latency (IIR) mode:** 0 samples (plus oversampling filter latency if 2x/4x enabled)
-- **Natural Phase mode:** 0 samples (minimum-phase FIR, see below)
-- **Linear Phase mode:** `kernelSize / 2` = 2048 samples (~46ms at 44.1 kHz, configurable up to 8192)
-- Spectral-dynamics bands on Stereo placement add their STFT latency in every mode.
+- **Natural Phase mode:** 320 samples
+- **Linear Phase mode:** half the kernel: 1024, 2048, 4096, 16384 or 65536 samples (Low to Maximum)
+- Spectral bands add one STFT frame in every mode: 1024, 2048 or 4096 samples at 44.1/48 kHz (Low to High), however many of them there are
 
 ## Linear / Natural Phase routing (PhaseFirEngine)
 
@@ -352,13 +352,16 @@ Cout = St * Cin            (mono, and surround channels 2..15)
 
 `St, L, R, M, S` are the responses of the static bands in each placement
 group. Linear Phase uses zero-phase kernels (one latency on every channel,
-including surround channels). Natural Phase builds a minimum-phase spectrum
-per group before combining, so it reproduces the zero latency path's
-magnitude *and* phase. The cross convolver only runs once a Mid/Side band
+including surround channels). Natural Phase uses the complex response of the
+analog filters, so it has their magnitude *and* phase up to the top octave,
+at the cost of 320 samples in which the kernel may start early (pre-ringing
+stays below -70 dB). The cross convolver only runs once a Mid/Side band
 makes `M != S`.
 
-Dynamic EQ and spectral bands are not in the kernels: they run as IIR bands
-(same four-pass routing) on the FIR output, followed by band solo and the
+Spectral bands work before the FIR stage, all of them in one STFT
+(`SpectralEngine`) without phase shift; their static gain is in the kernels
+like any other band's. Dynamic bands are not in the kernels: they run as IIR
+bands (same four-pass routing) on the FIR output, followed by band solo and the
 character stage, so every band feature works in every mode. Limitation: in
 Linear Phase the dynamic bands themselves are minimum phase (their magnitude
 is exact; their phase is not linear). Oversampling applies to the zero

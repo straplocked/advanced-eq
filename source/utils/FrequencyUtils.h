@@ -88,7 +88,7 @@ namespace FrequencyUtils
         if (freq < 100.0f)
             return juce::String (freq, 1) + " Hz";
         if (freq < 1000.0f)
-            return juce::String (freq, 0) + " Hz";
+            return juce::String (juce::roundToInt (freq)) + " Hz";
         if (freq < 10000.0f)
             return juce::String (freq / 1000.0f, 2) + " kHz";
         return juce::String (freq / 1000.0f, 1) + " kHz";

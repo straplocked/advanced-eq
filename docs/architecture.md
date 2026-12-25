@@ -31,7 +31,7 @@ The plugin follows the standard JUCE audio plugin pattern: a processor (`Advance
           |                  |   |   |                    |
    +------v------+   +------v---v---v------+   +--v------v------+
    | APVTS       |   | ProcessingChain     |   | FFTProcessor   |
-   | (298 params)|   | (24 x EqBand)       |   | (pre & post)   |
+   | (522 params)|   | (24 x EqBand)       |   | (pre & post)   |
    +------+------+   +---+---+---+---------+   +------+---------+
           |               |   |   |                    |
    +------v------+   +---v-+ | +-v-----------+  +-----v--------+
@@ -69,7 +69,7 @@ AdvancedEQProcessor
 |   +-- ParameterIDs (band_XX_suffix convention)
 |-- PresetManager
 |   +-- FactoryPresets (57 hardcoded presets)
-+-- APVTS (ParameterLayout: 288 band + 10 global = 298 params)
++-- APVTS (ParameterLayout: 504 band + 18 global = 522 params)
 
 AdvancedEQEditor
 |-- AdvancedEqLookAndFeel
@@ -92,7 +92,7 @@ source/
 |-- PluginProcessor.h / .cpp        Main audio processor
 |-- PluginEditor.h / .cpp           Main editor window
 |-- dsp/
-|   |-- FilterTypes.h               Enums: FilterType, StereoPlacement, ProcessingMode, SlopeInfo
+|   |-- FilterTypes.h               Enums: FilterType, StereoPlacement, ProcessingMode; Slope helpers
 |   |-- SVFFilter.h / .cpp          Cytomic TPT state variable filter (1st and 2nd order)
 |   |-- CascadedFilter.h / .cpp     Cascaded SVF sections for higher-order slopes
 |   |-- EqBand.h / .cpp             Single EQ band with stereo filter pair + smoothing
@@ -105,7 +105,7 @@ source/
 |   +-- TripleBuffer.h              Lock-free SPSC triple buffer template
 |-- parameters/
 |   |-- ParameterIDs.h              ID string constants + name arrays
-|   |-- ParameterLayout.h / .cpp    APVTS layout factory (298 parameters)
+|   |-- ParameterLayout.h / .cpp    APVTS layout factory (522 parameters)
 |   +-- BandParameterAttachment.h   Atomic param caching for audio thread
 |-- presets/
 |   |-- PresetData.h                BandPreset and Preset structs
@@ -116,7 +116,7 @@ source/
 |   |   |-- EqCurveDisplay.h / .cpp Interactive curve editor + spectrum overlay
 |   |   |-- HeaderToolbar.h / .cpp  Top bar: presets, mode, analog, analyzer, gain
 |   |   |-- BottomControlStrip.h / .cpp  Band parameter editing knobs + selectors
-|   |   +-- BandControlPanel.h / .cpp    (Extended band controls)
+|   |   +-- AllEqsPanel.h / .cpp         The EQs of all tracks side by side
 |   +-- LookAndFeel/
 |       |-- ColourPalette.h         All UI color definitions
 |       +-- AdvancedEqLookAndFeel.h Custom LookAndFeel_V4 subclass
@@ -132,7 +132,7 @@ source/
 
 The audio thread executes `AdvancedEQProcessor::processBlock()` once per buffer. The entire audio path is lock-free and allocation-free:
 
-1. **Parameter reads**: `BandParameterAttachment::getCurrentParameters()` loads 12 `std::atomic<float>` values per band via relaxed atomic loads. Global parameters (`output_gain`, `analog_mode`, `analyzer_on`, `analyzer_pre`) are read from cached `std::atomic<float>*` pointers.
+1. **Parameter reads**: `BandParameterAttachment::getCurrentParameters()` loads the band's `std::atomic<float>` values per band via relaxed atomic loads. Global parameters (`output_gain`, `analog_mode`, `analyzer_on`, `analyzer_pre`) are read from cached `std::atomic<float>*` pointers.
 
 2. **DSP processing**: `ProcessingChain::process()` runs the four-pass stereo routing model. Each `EqBand` uses `juce::SmoothedValue` for zipper-free parameter transitions. When smoothing is active, coefficient updates happen per-sample; when stable, filters process in blocks for efficiency.
 
@@ -168,7 +168,7 @@ The plugin's full parameter state is serialized to and from binary via JUCE's `A
 - `getStateInformation()`: Copies the APVTS ValueTree, converts to XML, and writes binary via `copyXmlToBinary()`.
 - `setStateInformation()`: Parses the binary back to XML, validates the tag name matches, and calls `apvts.replaceState()`.
 
-This stores all 298 parameters (24 bands x 12 + 10 global) in the DAW's project file.
+This stores all 522 parameters (24 bands x 21 + 18 global) in the DAW's project file.
 
 ### User Presets
 
@@ -247,3 +247,9 @@ JUCE is included as a subdirectory. CLAP support is optional via the `clap-juce-
 5. **Atomic parameter bridge**: `BandParameterAttachment` caches `std::atomic<float>*` raw parameter pointers at initialization, avoiding any APVTS lookup overhead on the audio thread. Each `processBlock()` reads 288 atomic values (24 bands x 12 params) plus 4 globals.
 
 6. **SmoothedValue for parameter transitions**: Frequency, gain, and Q use `juce::SmoothedValue` with a 20ms ramp time. During smoothing, filters are updated per-sample with new coefficients. Once the target is reached, block processing resumes for efficiency.
+
+## All EQs in one window
+
+`source/link/EqLink` lets one window show and edit the EQs on all other tracks. Every instance has a `Publisher`: a message-thread timer that copies its settings into a slot of shared memory (30 times a second while some window watches, otherwise only a heartbeat 4 times a second) and carries out the commands it finds in the slot's queue. Edits go through the instance's own parameters, as one host gesture and one undo step, so the host saves and automates them like edits made in its own window.
+
+The watching side is a `Session`, used by `AllEqsPanel`. Track names, colours, spectra and clashes come from pfs-core's `ClashMonitor`. Only instances in the same process are shown. Nothing here runs on the audio thread, and nothing changes the sound unless somebody moves a control.

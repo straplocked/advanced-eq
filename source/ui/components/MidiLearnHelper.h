@@ -20,6 +20,7 @@ namespace MidiLearnHelper
                                    const juce::String& displayName)
     {
         juce::PopupMenu menu;
+        menu.setLookAndFeel (&parent->getLookAndFeel());
 
         auto mappings = midiLearn.getMappings();
         int existingCC = -1;

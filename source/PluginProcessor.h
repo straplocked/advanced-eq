@@ -15,6 +15,8 @@
 #include <pfs_core/pfs_core.h>
 #include "dsp/ProcessingChain.h"
 #include "analyzer/FFTProcessor.h"
+#include "link/EqLink.h"
+#include "parameters/BandEditor.h"
 #include "parameters/BandParameterAttachment.h"
 #include "presets/PresetManager.h"
 #include "midi/MidiLearnManager.h"
@@ -63,6 +65,7 @@ public:
     FFTProcessor& getFFTProcessorPre()  { return fftProcessorPre; }
     FFTProcessor& getFFTProcessorPost() { return fftProcessorPost; }
     PresetManager& getPresetManager()   { return presetManager; }
+    BandEditor& getBandEditor()         { return bandEditor; }
     juce::UndoManager& getUndoManager() { return undoManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
     pfs::TrackLink& getTrackLink() { return trackLink; }
@@ -81,11 +84,26 @@ public:
     void setSoloBand (int bandIndex) { soloBand.store (bandIndex); }
     int getSoloBand() const { return soloBand.load(); }
 
+    /** While set, the output is what this band's dynamics listen to. */
+    void setTriggerAudition (int bandIndex) { triggerAuditionBand.store (bandIndex); }
+
+    juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter (ParamIDs::kPluginBypass); }
+    const BandParameterAttachment& getBandAttachment (int band) const { return bandAttachments[(size_t) band]; }
+
     // A/B comparison
     void toggleAB();
     void copyAtoB();
     void copyBtoA();
     bool isSlotA() const { return currentSlotIsA; }
+
+    /** How the window shows the EQs of all tracks. Kept while the plugin runs. */
+    struct OverviewSettings
+    {
+        bool open = false;
+        int columns = 3;
+        std::set<uint64_t> pinned;
+    };
+    OverviewSettings overview;
 
     // Level metering (Phase 4D)
     float getPeakLevelL() const { return peakLevelL.load (std::memory_order_relaxed); }
@@ -97,7 +115,8 @@ private:
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     void pushBandParameters();
-    void setBandParameter (int band, const char* suffix, float value);
+    ProcessingChain::Structure getWantedStructure() const;
+    void describeForOthers (EqLink::State& state);
     int addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra);
 
     /** Hands all parameters to the DSP (lock-free atomic reads). A change of
@@ -109,9 +128,11 @@ private:
     // message thread (-1 = none pending)
     std::atomic<int> pendingProgramChange { -1 };
     std::atomic<int> soloBand { -1 };
+    std::atomic<int> triggerAuditionBand { -1 };
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
+    BandEditor bandEditor;
     PresetManager presetManager;
 
     // A/B comparison (guarded: hosts may call get/setStateInformation off
@@ -123,6 +144,7 @@ private:
     bool currentSlotIsA = true;
     MidiLearnManager midiLearnManager;
     pfs::TrackLink trackLink { pfs::link::PluginKind::eq };
+    std::unique_ptr<EqLink::Publisher> eqPublisher;
     ProcessingChain processingChain;
     pfs::HostBypass hostBypass;
     std::array<BandParameterAttachment, Constants::kMaxBands> bandAttachments;
@@ -146,9 +168,13 @@ private:
     std::atomic<float>* rawOutputWidth = nullptr;
     std::atomic<float>* rawLPQuality   = nullptr;
     std::atomic<float>* rawOutputPan   = nullptr;
+    std::atomic<float>* rawGainQ       = nullptr;
+    std::atomic<float>* rawPanMode     = nullptr;
+    std::atomic<float>* rawBypass      = nullptr;
 
     juce::SmoothedValue<float> smoothedWidth { 1.0f };
     juce::SmoothedValue<float> smoothedPan { 0.0f };
+    bool panSides = false;
     juce::SmoothedValue<float> smoothedPolarity { 1.0f };
 
     int preparedBlockSize = 512;

@@ -172,5 +172,6 @@ private:
     void resetAllBands();
     void setBandFromPreset (const BandPreset& bp);
     void applyUserPresetFromFile (const juce::File& file);
+    void applyState (juce::ValueTree newState);
     void notifyListeners();
 };

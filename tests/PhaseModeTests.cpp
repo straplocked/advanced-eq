@@ -25,14 +25,14 @@ namespace
     }
 
     void band (AdvancedEQProcessor& p, int b, FilterType type, float freq, float gain, float q,
-               StereoPlacement placement, int slopeIndex = 1)
+               StereoPlacement placement, float slope = 12.0f)
     {
         setP (p, ParamIDs::bandParam (b, ParamIDs::kActive), 1.0f);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kType), (float) (int) type);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kFrequency), freq);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kGain), gain);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kQ), q);
-        setP (p, ParamIDs::bandParam (b, ParamIDs::kSlope), (float) slopeIndex);
+        setP (p, ParamIDs::bandParam (b, ParamIDs::kSlope), slope);
         setP (p, ParamIDs::bandParam (b, ParamIDs::kStereo), (float) (int) placement);
     }
 
@@ -235,7 +235,7 @@ public:
             }
 
             // Impulse on every channel: the main peak lands at the same
-            // sample on all channels (was: channels 3+ not delayed at all).
+            // sample on all channels, at the reported latency.
             const int latency = p.getLatencySamples();
             const int len = latency + 4 * kBlock;
             juce::AudioBuffer<float> out (6, len);
@@ -259,10 +259,7 @@ public:
                 float best = 0.0f;
                 for (int i = 0; i < len; ++i)
                     if (std::abs (out.getSample (ch, i)) > best) { best = std::abs (out.getSample (ch, i)); peak = i; }
-                if (mode == 2)
-                    expectEquals (peak, latency, modeName (mode) + " channel " + juce::String (ch) + " peak");
-                else
-                    expect (peak < 8, modeName (mode) + " channel " + juce::String (ch) + " peak at " + juce::String (peak));
+                expectEquals (peak, latency, modeName (mode) + " channel " + juce::String (ch) + " peak");
             }
         }
 
@@ -273,7 +270,8 @@ public:
             p.prepareToPlay (kSr, kBlock);
             band (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f, StereoPlacement::Stereo);
             setP (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
-            setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
+            setP (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
+        setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
             setP (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
             band (p, 1, FilterType::Bell, 300.0f, 4.0f, 1.0f, StereoPlacement::Stereo);
             setP (p, ParamIDs::kProcessMode, (float) mode);
@@ -394,6 +392,7 @@ namespace
     {
         band (p, 0, FilterType::Bell, 1000.0f, 0.0f, 1.0f, placement);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+        setP (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
         setP (p, ParamIDs::bandParam (0, ParamIDs::kDynSidechain), external ? 1.0f : 0.0f);

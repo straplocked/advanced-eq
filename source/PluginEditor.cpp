@@ -44,6 +44,7 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
       matchPanel (p),
       presetBrowser (p.getPresetManager()),
       clashPanel (p.getTrackLink(), clashMonitor, ColourPalette::clashColours()),
+      allEqsPanel (p, clashMonitor),
       midiMappingsPanel (p.getMidiLearnManager())
 {
     processorRef.editorOpened();
@@ -115,6 +116,11 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
         return band >= 0;
     };
 
+    // All EQs of the session, in place of the graph
+    addChildComponent (allEqsPanel);
+    controlStrip.onAllEqsClicked = [this] { showAllEqs (! allEqsPanel.isVisible()); };
+    allEqsPanel.onClose = [this] { showAllEqs (false); };
+
     // MIDI mappings panel (initially hidden)
     addChildComponent (midiMappingsPanel);
 
@@ -131,6 +137,8 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     addKeyListener (this);
 
     setSize (Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight);
+    if (processorRef.overview.open)
+        showAllEqs (true);
     setResizable (true, true);
     setResizeLimits (825, 495, 2112, 1188);
 
@@ -222,6 +230,7 @@ void AdvancedEQEditor::resized()
         clashPanel.setBounds (bounds.removeFromRight (pfs::ClashPanel::kWidth));
 
     curveDisplay.setBounds (bounds);
+    allEqsPanel.setBounds (bounds);
 
     // Match panel overlay (centered on curve display)
     auto curveBounds = curveDisplay.getBounds();
@@ -257,6 +266,14 @@ void AdvancedEQEditor::showClashPanel (bool show)
     resized();
 }
 
+void AdvancedEQEditor::showAllEqs (bool show)
+{
+    processorRef.overview.open = show;
+    allEqsPanel.setVisible (show);
+    curveDisplay.setVisible (! show);
+    controlStrip.setAllEqsOpen (show);
+}
+
 bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
 {
     auto commandKey = juce::ModifierKeys::commandModifier;
@@ -275,37 +292,15 @@ bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
         return true;
     }
 
-    // Cmd+C = Copy selected band
     if (key == juce::KeyPress ('c', commandKey, 0))
     {
-        int band = curveDisplay.getSelectedBand();
-        if (band >= 0)
-            curveDisplay.copyBandToClipboard (band);
+        curveDisplay.copySelectedBands();
         return true;
     }
 
-    // Cmd+V = Paste to selected band (or first inactive)
     if (key == juce::KeyPress ('v', commandKey, 0))
     {
-        int band = curveDisplay.getSelectedBand();
-        if (band < 0)
-        {
-            // Find first inactive band and activate it
-            auto& apvts = processorRef.getAPVTS();
-            for (int b = 0; b < Constants::kMaxBands; ++b)
-            {
-                auto* active = apvts.getRawParameterValue (ParamIDs::bandParam (b, ParamIDs::kActive));
-                if (active->load() < 0.5f)
-                {
-                    if (auto* p = apvts.getParameter (ParamIDs::bandParam (b, ParamIDs::kActive)))
-                        p->setValueNotifyingHost (1.0f);
-                    band = b;
-                    break;
-                }
-            }
-        }
-        if (band >= 0)
-            curveDisplay.pasteBandFromClipboard (band);
+        curveDisplay.pasteBands();
         return true;
     }
 

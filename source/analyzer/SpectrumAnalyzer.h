@@ -82,6 +82,9 @@ public:
      */
     void setSmoothing (float s) { smoothingCoeff = juce::jlimit (0.0f, 0.99f, s); }
 
+    /** The visible part of the frequency axis (0 to 1), see GraphGestures::View. */
+    void setView (float start, float span);
+
     /** Set spectrum tilt slope in dB/octave (0 = off, 4.5 = pink noise compensation). */
     void setTiltSlope (float slopeDBPerOctave) { tiltSlope = slopeDBPerOctave; }
 

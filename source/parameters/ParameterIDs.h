@@ -49,13 +49,18 @@ namespace ParamIDs
     constexpr const char* kFrequency  = "freq";
     constexpr const char* kGain       = "gain";
     constexpr const char* kQ          = "q";
-    constexpr const char* kSlope      = "slope";
+    constexpr const char* kSlope      = "slope_db";   // "slope" was a menu index, see StateMigration
+    constexpr const char* kBypass     = "bypass";
     constexpr const char* kStereo     = "stereo";
     constexpr const char* kDynEnabled = "dyn_on";
     constexpr const char* kDynThresh  = "dyn_thresh";
     constexpr const char* kDynRange   = "dyn_range";
     constexpr const char* kDynAttack  = "dyn_attack";
     constexpr const char* kDynRelease = "dyn_release";
+    constexpr const char* kDynAuto    = "dyn_auto";
+    constexpr const char* kDynTrigger = "dyn_trig";
+    constexpr const char* kDynLow     = "dyn_lo";
+    constexpr const char* kDynHigh    = "dyn_hi";
 
     // Global parameters
     constexpr const char* kOutputGain  = "output_gain";
@@ -73,12 +78,15 @@ namespace ParamIDs
     constexpr const char* kOutputWidth = "output_width";
     constexpr const char* kLinearPhaseQuality = "lp_quality";
     constexpr const char* kDynSidechain = "dyn_sc";
+    constexpr const char* kGainScale   = "gain_scale";
+    constexpr const char* kGainQ       = "gain_q";
+    constexpr const char* kPanMode     = "pan_mode";
+    constexpr const char* kPluginBypass = "bypass";
 
     // Per-band spectral dynamics suffixes
     constexpr const char* kSpectralOn     = "spectral_on";
-    constexpr const char* kSpectralThresh = "spectral_thresh";
-    constexpr const char* kSpectralRange  = "spectral_range";
-    constexpr const char* kSpectralRatio  = "spectral_ratio";
+    constexpr const char* kSpectralDensity = "spectral_density";
+    constexpr const char* kSpectralTilt    = "spectral_tilt";
 
     inline juce::StringArray getCharacterModeNames()
     {
@@ -87,7 +95,7 @@ namespace ParamIDs
 
     inline juce::StringArray getLinearPhaseQualityNames()
     {
-        return { "Low", "Medium", "High" };
+        return { "Low", "Medium", "High", "Very High", "Maximum" };
     }
 
     /**
@@ -105,19 +113,9 @@ namespace ParamIDs
                  "Low Pass", "Notch", "Band Pass", "Tilt Shelf", "Flat Tilt", "All Pass" };
     }
 
-    /**
-     * @brief Returns the display names for all filter slope options.
-     *
-     * Indices 0..8 map to: 6, 12, 18, 24, 36, 48, 72, 96 dB/oct, and Brickwall.
-     *
-     * @return StringArray of slope display names.
-     */
-    // Slope names
-    inline juce::StringArray getSlopeNames()
-    {
-        return { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct",
-                 "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct", "Brickwall" };
-    }
+    /** "24 dB/oct", "15.5 dB/oct" or "Brickwall". */
+    juce::String slopeToText (double slope);
+    double slopeFromText (const juce::String& text);
 
     /**
      * @brief Returns the display names for stereo placement options.

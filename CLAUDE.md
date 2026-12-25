@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Advanced EQ is a professional-grade open-source parametric equalizer audio plugin built with **C++20** and **JUCE 8.0.18**. It provides 24 bands, 9 filter types, 10 slopes, dynamic EQ, real-time spectrum analysis, EQ matching, Mid/Side processing, and analog emulation. Ships as VST3, AU, CLAP, AAX, and Standalone.
+Advanced EQ is a professional-grade open-source parametric equalizer audio plugin built with **C++20** and **JUCE 8.0.18**. It provides 24 bands, 10 filter types, any slope from 0 to 96 dB/oct plus brickwall, dynamic and spectral EQ, an overview of the EQs on all tracks, real-time spectrum analysis, EQ matching, Mid/Side processing, and analog emulation. Ships as VST3, AU, CLAP, AAX, and Standalone.
 
 **License**: GPL-3.0-or-later
 **Version**: 0.1.0
@@ -47,7 +47,7 @@ source/
 ├── PluginEditor.h/cpp       # UI editor, component aggregation, window sizing
 ├── dsp/                     # DSP engine
 │   ├── SVFFilter            # Cytomic TPT state variable filter (all shapes)
-│   ├── CascadedFilter       # Multi-section cascading for slopes (up to 8x)
+│   ├── CascadedFilter       # Multi-section cascading for slopes (up to 14x)
 │   ├── EqBand               # Single band: stereo pair + smoothing + dynamic
 │   ├── ProcessingChain      # Four-pass stereo routing orchestrator
 │   ├── BiquadCoefficients   # Audio EQ Cookbook coefficients
@@ -55,29 +55,33 @@ source/
 │   ├── EnvelopeFollower     # Attack/release envelope (header-only)
 │   ├── EQMatcher            # Spectral matching algorithm (header-only)
 │   ├── LinearPhaseEngine    # Symmetric FIR convolution
-│   ├── NaturalPhaseEngine   # Mixed-phase FIR processing
+│   ├── NaturalPhaseEngine   # FIR with the analog filters' magnitude and phase
 │   ├── MidSideProcessor     # M/S encode/decode (header-only)
-│   ├── SpectralDynamicsProcessor
-│   └── FilterTypes          # Enums: FilterType, StereoPlacement, ProcessingMode, SlopeInfo
+│   ├── SpectralEngine       # One STFT stage for all spectral bands
+│   └── FilterTypes          # Enums: FilterType, StereoPlacement, ProcessingMode, slope limits
 ├── analyzer/                # Spectrum analysis
 │   ├── FFTProcessor         # Ring buffer, FFT, magnitude computation
 │   ├── SpectrumAnalyzer     # Log-frequency resampling, peak detection
 │   └── TripleBuffer         # Lock-free SPSC template
-├── parameters/              # Parameter system (298 total: 24 bands × 12 + 10 global)
+├── parameters/              # Parameter system (522 total: 24 bands × 21 + 18 global)
 │   ├── ParameterIDs         # ID constants, string arrays for UI
 │   ├── ParameterLayout      # APVTS layout factory
+│   ├── BandEditor           # Edits whole bands: add, split, copy, clipboard
 │   └── BandParameterAttachment  # Atomic pointer bridge (lock-free reads)
 ├── presets/                 # Preset management
 │   ├── PresetManager        # Load/save/navigate with listener pattern
 │   ├── FactoryPresets       # 57 hardcoded presets
 │   ├── PresetData           # Serialization structures
+│   ├── StateMigration       # Older sessions and presets
 │   └── PresetMetadata       # Category/metadata types
+├── link/EqLink              # Shows and edits the EQs of other tracks (shared memory)
 ├── midi/MidiLearnManager    # CC-to-parameter MIDI learn
 ├── ui/                      # UI components
 │   ├── EqCurveDisplay       # Interactive curve + spectrum overlay + spectrum grab
 │   ├── HeaderToolbar        # Presets, mode, analog, analyzer, gain
 │   ├── BottomControlStrip   # Band parameter editing controls
-│   ├── BandControlPanel, EQMatchPanel, LevelMeter, PianoOverlay
+│   ├── AllEqsPanel          # The EQs of all tracks side by side
+│   ├── EQMatchPanel, LevelMeter, PianoOverlay
 │   ├── PresetBrowserPanel, HelpOverlay (the track clash panel is in pfs-core)
 │   └── LookAndFeel/         # AdvancedEqLookAndFeel, ColourPalette, Fonts
 └── utils/
@@ -88,7 +92,7 @@ source/
 
 ### Threading Model
 
-- **Audio thread** (`processBlock`): Zero allocations, no locks. Reads parameters via `std::atomic<float>*` (288 band + 10 global). All DSP uses `juce::SmoothedValue`. FFT data published via `TripleBuffer` with release fence.
+- **Audio thread** (`processBlock`): Zero allocations, no locks. Reads parameters via `std::atomic<float>*` (504 band + 18 global). All DSP uses `juce::SmoothedValue`. FFT data published via `TripleBuffer` with release fence.
 - **Message thread** (UI): 30 Hz timer. Reads spectrum data via `TripleBuffer` with acquire fence. Computes 512-point curves. Writes parameters via APVTS.
 
 ### Processing Pipeline
@@ -114,7 +118,7 @@ void process( juce::AudioBuffer<float>& buffer );
 plugin's shared-code library. `FilterResponseTests.cpp` checks filter shapes against
 the analog prototypes / Pro-Q conventions; `ProcessorTests.cpp` drives the whole
 `AdvancedEQProcessor` (layouts, block sizes, phase modes, character, dynamics,
-spectral, state, A/B, solo). Every DSP fix should come with a test here.
+spectral, state, A/B, solo). Arguments pick tests by name: `AdvancedEQTests slopes "band dyn"`. Every DSP fix should come with a test here.
 
 ## Code Style
 
@@ -137,7 +141,7 @@ spectral, state, A/B, solo). Every DSP fix should come with a test here.
 
 **New filter type**: Add enum in `FilterTypes.h` → coefficients in `SVFFilter::updateCoefficients()` → name in `ParameterIDs.h` string arrays → update `Constants::kNumFilterTypes`
 
-**New per-band parameter**: Add ID in `ParameterIDs.h` → range/default in `Constants.h` → APVTS layout in `ParameterLayout.cpp` (×24 bands) → atomic pointer in `BandParameterAttachment.h` → use in `EqBand`/`ProcessingChain`
+**New per-band parameter**: Add ID in `ParameterIDs.h` and `BandEditor::allSuffixes()` (then change `EqLink::kNumValues` and the block name) → range/default in `Constants.h` → APVTS layout in `ParameterLayout.cpp` (×24 bands) → atomic pointer in `BandParameterAttachment.h` → use in `EqBand`/`ProcessingChain`
 
 **New factory preset**: Add to the appropriate getter in `FactoryPresets.cpp`
 

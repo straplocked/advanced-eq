@@ -5,66 +5,58 @@
  */
 #pragma once
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
 
+/**
+ * Turns the level a dynamic band hears into its gain change, in dB.
+ *
+ * The full range is reached 20 dB above the threshold. With the automatic
+ * threshold, that is 10 dB below what the band usually hears: a steady signal
+ * gets half of the range, louder moments more and softer ones less.
+ */
 class DynamicProcessor
 {
 public:
-    DynamicProcessor() = default;
-
     void prepare (double sampleRate)
     {
-        sr = sampleRate;
-        smoothedGain = 0.0f;
-        // One-pole smoother: ~5ms transition time
-        smoothCoeff = std::exp (-1.0f / (float) (sr * 0.005));
+        smoothCoeff = std::exp (-1.0f / (float) (sampleRate * 0.005));
+        usualCoeff = std::exp (-1.0f / (float) (sampleRate * 3.0));
+        settleCoeff = std::exp (-1.0f / (float) (sampleRate * 0.05));
+        settleSamples = (int) (sampleRate * 0.2);
+        reset();
     }
 
     void reset()
     {
         smoothedGain = 0.0f;
+        usualDb = kSilenceDb;
+        heardSamples = 0;
     }
 
-    void setThreshold (float threshDB) { threshold = threshDB; }
-    void setRange (float rangeDB) { range = rangeDB; }
+    void setThreshold (float db) { threshold = db; }
+    void setAutoThreshold (bool shouldBeAuto) { autoThreshold = shouldBeAuto; }
+    void setRange (float db) { range = db; }
 
-    /**
-     * Compute the dynamic gain offset in dB from the envelope level.
-     *
-     * Bidirectional behavior:
-     * - Positive range: expand (boost when signal exceeds threshold)
-     * - Negative range: compress (cut when signal exceeds threshold)
-     *
-     * @param envelopeLevel  Linear envelope level from EnvelopeFollower.
-     * @return Gain offset in dB to apply to the band's static gain.
-     */
-    float computeGainDB (float envelopeLevel)
+    /** @param level  linear, from the EnvelopeFollower */
+    float computeGainDB (float level)
     {
-        if (std::abs (range) < 0.01f)
+        const float db = 20.0f * std::log10 (std::max (level, 1.0e-10f));
+
+        // Pauses don't count as "usual"
+        if (db > kSilenceDb)
         {
-            smoothedGain = smoothCoeff * smoothedGain;
-            return smoothedGain;
+            if (heardSamples == 0)
+                usualDb = db;
+            const bool settling = heardSamples < settleSamples;
+            usualDb = db + (settling ? settleCoeff : usualCoeff) * (usualDb - db);
+            if (settling)
+                ++heardSamples;
         }
 
-        // Convert envelope to dB
-        float envDB = 20.0f * std::log10 (std::max (envelopeLevel, 1e-10f));
-
-        // How far above threshold (positive = above)
-        float excess = envDB - threshold;
-
-        float targetGainDB = 0.0f;
-
-        if (excess > 0.0f)
-        {
-            // Soft knee: gradually ramp up the dynamic action
-            float ratio = std::min (excess / 20.0f, 1.0f); // Full action at 20 dB above threshold
-            targetGainDB = range * ratio;
-        }
-
-        // Smooth gain transitions
-        smoothedGain = smoothCoeff * smoothedGain + (1.0f - smoothCoeff) * targetGainDB;
-
+        const float above = db - getThreshold();
+        const float target = db > kSilenceDb || ! autoThreshold ? range * std::clamp (above / 20.0f, 0.0f, 1.0f) : 0.0f;
+        smoothedGain = target + smoothCoeff * (smoothedGain - target);
         return smoothedGain;
     }
 
@@ -76,11 +68,14 @@ public:
     }
 
     float getCurrentGainReduction() const { return smoothedGain; }
+    float getThreshold() const { return autoThreshold ? usualDb - 10.0f : threshold; }
 
 private:
-    double sr = 44100.0;
-    float threshold = -20.0f;  // dBFS
-    float range = 0.0f;       // dB (positive = expand, negative = compress)
-    float smoothedGain = 0.0f;
-    float smoothCoeff = 0.0f;
+    static constexpr float kSilenceDb = -70.0f;
+
+    float threshold = -20.0f, range = 0.0f;
+    bool autoThreshold = false;
+    float smoothedGain = 0.0f, smoothCoeff = 0.0f;
+    float usualDb = kSilenceDb, usualCoeff = 0.0f, settleCoeff = 0.0f;
+    int settleSamples = 0, heardSamples = 0;
 };

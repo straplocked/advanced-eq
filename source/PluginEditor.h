@@ -6,6 +6,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "ui/components/AllEqsPanel.h"
 #include "ui/components/EqCurveDisplay.h"
 #include "ui/components/BottomControlStrip.h"
 #include "ui/components/HeaderToolbar.h"
@@ -50,6 +51,7 @@ private:
     HelpOverlay helpOverlay;
     PresetBrowserPanel presetBrowser;
     pfs::ClashPanel clashPanel;
+    AllEqsPanel allEqsPanel;
     MidiMappingsPanel midiMappingsPanel;
 
     // Fullscreen
@@ -57,6 +59,7 @@ private:
     juce::Rectangle<int> previousBounds;
     void toggleFullScreen();
     void showClashPanel (bool show);
+    void showAllEqs (bool show);
 
     // GPU-accelerated rendering, with a software fallback.
     //

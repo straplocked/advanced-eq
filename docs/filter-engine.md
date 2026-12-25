@@ -10,7 +10,7 @@ The filter engine is structured in three layers:
 SVFFilter          -- Single 2nd-order (or 1st-order) TPT state variable filter section
     ^
     |
-CascadedFilter     -- Chains up to 8 SVFFilter sections for higher-order slopes
+CascadedFilter     -- Chains up to 14 SVFFilter sections for higher-order slopes
     ^
     |
 EqBand             -- Owns per-channel CascadedFilter instances, adds smoothing + dynamics
@@ -169,80 +169,20 @@ Where `A = 10^(gainDB / 40.0)` = square root of the linear gain.
 
 Note: `m1` is unused in first-order mode.
 
-## Butterworth Cascading
+## Slopes: chains of sections
 
 **File**: `source/dsp/CascadedFilter.h` / `.cpp`
 
-For high-pass and low-pass filter types, multiple SVF sections are cascaded to achieve steeper slopes. The `CascadedFilter` class chains up to 8 `SVFFilter` instances.
+A slope is any number of dB/oct from 0 to 96, plus Brickwall for the cut filters (`namespace Slope` in `FilterTypes.h`). Bells and notches start at 12 dB/oct, shelves and tilts at 6, cuts and band passes at 0. `CascadedFilter` builds every shape from up to 14 `SVFFilter` sections, all derived from the same analog building block: a Butterworth filter of order `slope / 6`, which may be fractional.
 
-### Butterworth Q Assignment
+- **Cuts** use it directly. Each pair of poles has `Q_k = 1 / (2 cos (pi (2k + 1) / (2N)))`; Q multiplies the first pair, so Q 1 is a plain Butterworth and higher values resonate. The part of the order that does not fill a section is a ladder of alternating poles and zeros two octaves apart, which falls at any slope between 0 and 6 dB/oct.
+- **Shelves and tilts** give each section its share of the gain. The transition gets steeper with the slope, without overshoot at Q 1.
+- **Bells, band passes and notches** bend the block around the centre frequency: a steeper slope gives a flatter top and steeper sides at the same bandwidth.
+- **Brickwall** is a 14th-order elliptic filter: 0.02 dB ripple, -100 dB from 1.1 times the cutoff.
 
-For an Nth-order Butterworth filter, the Q value for each second-order section is:
+Between two slopes everything moves continuously, so the slope can be automated.
 
-```
-Q_k = 1 / (2 * cos(pi * (2k + 1) / (2N)))    for k = 0, 1, ..., numSecondOrder - 1
-```
-
-where `N` is the total filter order and `k` is the zero-based section index. This pole-placement formula yields a maximally-flat magnitude response in the passband.
-
-**Implementation** (CascadedFilter.cpp, lines 86-93):
-
-```cpp
-for (int i = 0; i < numSecondOrder; ++i)
-{
-    double angle = kPi * (2.0 * i + 1.0) / (2.0 * order);
-    double butterworthQ = 1.0 / (2.0 * std::cos (angle));
-    sections[i].setFirstOrder (false);
-    sections[i].setParameters (type, freq, butterworthQ, 0.0);
-}
-```
-
-For odd-order filters, the last section is switched to first-order mode with a default Q of 0.707 (the Q parameter is ignored in first-order mode but set for consistency):
-
-```cpp
-if (slopeInfo.lastIsFirstOrder)
-{
-    sections[lastIdx].setFirstOrder (true);
-    sections[lastIdx].setParameters (type, freq, 0.707, 0.0);
-}
-```
-
-### Slope to Section Mapping
-
-The `getSlopeInfo()` function in `FilterTypes.h` computes the section count:
-
-```
-Order = dB_per_oct / 6
-isOdd = (Order % 2) != 0
-numSections = ceil(Order / 2)     // i.e., (Order + 1) / 2
-lastIsFirstOrder = isOdd
-```
-
-| Slope | Order (N) | Sections | Last First-Order? | Butterworth Q Values |
-|-------|-----------|----------|-------------------|---------------------|
-| 6 dB/oct | 1 | 1 | Yes | (first-order, Q N/A) |
-| 12 dB/oct | 2 | 1 | No | Q0 = 0.7071 |
-| 18 dB/oct | 3 | 2 | Yes | Q0 = 1.0; last = first-order |
-| 24 dB/oct | 4 | 2 | No | Q0 = 0.5412, Q1 = 1.3066 |
-| 36 dB/oct | 6 | 3 | No | Q0 = 0.5176, Q1 = 0.7071, Q2 = 1.9319 |
-| 48 dB/oct | 8 | 4 | No | Q0 = 0.5098, Q1 = 0.6013, Q2 = 0.9000, Q3 = 2.5629 |
-| 72 dB/oct | 12 | 6 | No | (6 sections with Butterworth pole placement) |
-| 96 dB/oct | 16 | 8 | No | (8 sections with Butterworth pole placement) |
-| Brickwall | - | 8 | No | Same as 96 dB/oct (maximum available attenuation) |
-
-### Non-HP/LP Types
-
-For filter types other than HighPass and LowPass, cascading is handled differently:
-
-- **Bell, Notch, BandPass, TiltShelf**: Always use a single section. The slope parameter is ignored. The user's Q value is passed directly.
-
-- **LowShelf, HighShelf**: Use the slope-derived section count, but each section receives the user's Q value (not Butterworth Q). The gain is distributed evenly:
-
-```cpp
-double perSectionGain = gainDB / numActiveSections;
-```
-
-This distributes the total shelf gain across cascaded sections, producing a steeper shelf transition. The first-order flag is set on the last section if the order is odd.
+Every section is matched to its analog prototype up to Nyquist (see above), so high cuts and bells near 20 kHz keep their analog shape instead of being squeezed. `getAnalogResponse()` returns the exact complex response of the prototype; the FIR modes are built from it.
 
 ## Frequency Response Evaluation
 
@@ -373,19 +313,19 @@ Boosts or cuts all frequencies above the corner frequency. Same cascading behavi
 
 ### High Pass (Low Cut)
 
-Attenuates frequencies below the cutoff with the selected Butterworth slope. Supports all slopes from 6 dB/oct to Brickwall (96 dB/oct). Q values are set automatically by the Butterworth formula.
+Attenuates frequencies below the cutoff, from 0 to 96 dB/oct or Brickwall. Q is the resonance at the cutoff; 1 is none.
 
 ### Low Pass (High Cut)
 
-Attenuates frequencies above the cutoff. Same Butterworth cascading as High Pass.
+Attenuates frequencies above the cutoff. Same slopes as High Pass.
 
 ### Notch
 
-A deep null at the center frequency. The width of the null is controlled by Q. Always uses a single section.
+A deep null at the center frequency. The width of the null is controlled by Q, how steep its sides are by the slope.
 
 ### Band Pass
 
-Passes a narrow band of frequencies around the center at 0 dB peak gain. The bandwidth is controlled by Q. Always uses a single section.
+Passes a narrow band of frequencies around the center at 0 dB peak gain. The bandwidth is controlled by Q, how steep its sides are by the slope.
 
 ### Tilt Shelf
 

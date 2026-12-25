@@ -29,9 +29,10 @@
  *   Cout = St * Cin                     (mono, surround channels 2..15)
  *
  * where St, L, R, M, S are the responses of the bands in each placement
- * group. This engine designs those kernels (zero-phase for Linear,
- * minimum-phase per group for Natural, so Natural keeps the IIR phase) and
- * convolves with one latency for every channel. The cross terms are only
+ * group. This engine designs those kernels and convolves with one latency
+ * for every channel. Linear uses only the magnitude of each group. Natural
+ * keeps the phase of the analog filters, which a filter without latency
+ * cannot do near the top of the spectrum; it needs a short delay for that. The cross terms are only
  * non-zero when Mid/Side bands differ; the cross convolver runs only after
  * such a kernel has been loaded once (until the next prepare()).
  *
@@ -53,18 +54,20 @@
 class PhaseFirEngine
 {
 public:
-    enum class Phase { Linear, Minimum };
+    enum class Phase { Linear, Natural };
 
     /** Placement groups, same order as StereoPlacement. */
     enum Group { kStereo = 0, kLeft, kRight, kMid, kSide, kNumGroups };
 
-    static constexpr int kMaxKernelSize = 16384;
+    static constexpr int kMaxKernelSize = 131072;
+    static constexpr int kNaturalLatency = 320;
 
-    /** Fills `magnitudesDb` with the static response (dB) of the bands in
-        `group` at `frequencies`. Called on the kernel thread, or on the
-        calling thread from updateKernelsNow() / non-realtime process(). */
-    using GroupMagnitudeCallback = std::function<void (int group, const double* frequencies,
-                                                       double* magnitudesDb, int numPoints)>;
+    /** Fills `response` with the static response of the bands in `group` at
+        `frequencies`, or returns false if the group has no bands. Called on
+        the kernel thread, or on the calling thread from updateKernelsNow() /
+        non-realtime process(). */
+    using GroupResponseCallback = std::function<bool (int group, const double* frequencies,
+                                                      std::complex<double>* response, int numPoints)>;
 
     explicit PhaseFirEngine (Phase phase);
     virtual ~PhaseFirEngine();
@@ -76,10 +79,9 @@ public:
     void setKernelSize (int size);
     int getKernelSize() const { return kernelSize.load(); }
 
-    /** Linear: kernelSize / 2. Minimum: 0. */
-    int getLatencyInSamples() const { return phase == Phase::Linear ? kernelSize.load() / 2 : 0; }
+    int getLatencyInSamples() const { return phase == Phase::Linear ? kernelSize.load() / 2 : kNaturalLatency; }
 
-    void setMagnitudeCallback (GroupMagnitudeCallback callback);
+    void setResponseCallback (GroupResponseCallback callback);
     void requestKernelUpdate();
 
     /** Offline rendering: while true, process() designs and installs any
@@ -136,10 +138,6 @@ private:
     std::unique_ptr<KernelSet> designKernels();
     std::unique_ptr<KernelSet> makeFlatKernels() const;
     std::unique_ptr<KernelSet> partition (const TimeKernels& tk, int n) const;
-    void designLinear (int n, const std::array<std::vector<double>, kNumGroups>& groupMagDb,
-                       TimeKernels& out) const;
-    void designMinimum (int n, const std::array<std::vector<double>, kNumGroups>& groupMagDb,
-                        TimeKernels& out) const;
     void installPendingKernels();
     void install (std::unique_ptr<KernelSet>& incoming, bool allowCrossfade);
     void computeAccumulator (const KernelSet& set, std::vector<std::vector<Complex>>& accum);
@@ -184,7 +182,7 @@ private:
     std::atomic<bool> retiredWaiting { false };
 
     std::mutex callbackMutex;
-    GroupMagnitudeCallback magnitudeCallback;
+    GroupResponseCallback responseCallback;
     std::atomic<bool> kernelUpdateRequested { false };
     std::atomic<int> requestCounter { 0 };
     std::atomic<int> designedCounter { 0 };

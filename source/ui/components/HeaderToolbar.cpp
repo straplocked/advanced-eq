@@ -90,30 +90,56 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     };
     addAndMakeVisible (fullscreenButton);
 
-    // Output width knob
-    outputWidthSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    outputWidthSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-    addAndMakeVisible (outputWidthSlider);
-    outputWidthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::kOutputWidth, outputWidthSlider);
+    // Output knobs. Their values show while they move.
+    struct Knob { juce::Slider& slider; juce::Label& label; const char* id; const char* name; double neutral; std::function<juce::String (double)> text; };
+    const Knob knobs[] = {
+        { gainScaleSlider, gainScaleLabel, ParamIDs::kGainScale, "Scale", 100.0,
+          [] (double v) { return juce::String (juce::roundToInt (v)) + " %"; } },
+        { outputPanSlider, outputPanLabel, ParamIDs::kOutputPan, "Pan", 0.0,
+          [this] (double v)
+          {
+              const bool sides = processor.getAPVTS().getRawParameterValue (ParamIDs::kPanMode)->load() >= 0.5f;
+              const int percent = juce::roundToInt (std::abs (v) * 100.0);
+              return percent == 0 ? juce::String ("Centre")
+                                  : juce::String (percent) + " % " + (sides ? (v < 0 ? "mid" : "side") : (v < 0 ? "left" : "right"));
+          } },
+        { outputGainSlider, outputGainLabel, ParamIDs::kOutputGain, "Out", 0.0,
+          [] (double v) { return pfs::ValueText::fixed (v, 1) + " dB"; } },
+        { outputWidthSlider, outputWidthLabel, ParamIDs::kOutputWidth, "Width", 1.0,
+          [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; } } };
+    for (const auto& knob : knobs)
+    {
+        auto& slider = knob.slider;
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        slider.setVelocityModeParameters (0.15, 1, 0.0, true, juce::ModifierKeys::shiftModifier);
+        slider.setPopupDisplayEnabled (true, true, this);
+        slider.addMouseListener (this, false);      // right-click menus
+        addAndMakeVisible (slider);
+        knobAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, knob.id, slider));
+        slider.setDoubleClickReturnValue (true, knob.neutral, juce::ModifierKeys::commandModifier);
+        slider.textFromValueFunction = knob.text;   // the attachment sets its own
 
-    outputWidthLabel.setText ("Width", juce::dontSendNotification);
-    outputWidthLabel.setJustificationType (juce::Justification::centred);
-    outputWidthLabel.setFont (pfs::Fonts::getBody (11.0f));
-    outputWidthLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
-    addAndMakeVisible (outputWidthLabel);
+        knob.label.setText (knob.name, juce::dontSendNotification);
+        knob.label.setJustificationType (juce::Justification::centredRight);
+        knob.label.setFont (pfs::Fonts::getBody (11.0f));
+        knob.label.setColour (juce::Label::textColourId, ColourPalette::axisText());
+        addAndMakeVisible (knob.label);
+    }
 
-    outputGainSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    outputGainSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-    addAndMakeVisible (outputGainSlider);
-    outputGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::kOutputGain, outputGainSlider);
+    autoGainAttachment = std::make_unique<juce::ParameterAttachment> (*apvts.getParameter (ParamIDs::kAutoGain),
+        [this] (float on) { outputGainLabel.setText (on >= 0.5f ? "Auto" : "Out", juce::dontSendNotification); });
+    autoGainAttachment->sendInitialUpdate();
+    panModeAttachment = std::make_unique<juce::ParameterAttachment> (*apvts.getParameter (ParamIDs::kPanMode),
+        [this] (float sides) { outputPanLabel.setText (sides >= 0.5f ? "M/S" : "Pan", juce::dontSendNotification); });
+    panModeAttachment->sendInitialUpdate();
 
-    outputGainLabel.setText ("Out", juce::dontSendNotification);
-    outputGainLabel.setJustificationType (juce::Justification::centred);
-    outputGainLabel.setFont (pfs::Fonts::getBody (11.0f));
-    outputGainLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
-    addAndMakeVisible (outputGainLabel);
+    bypassButton.setClickingTogglesState (true);
+    bypassButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    bypassButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
+    bypassButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff6b6b).withAlpha (0.35f));
+    addAndMakeVisible (bypassButton);
+    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, ParamIDs::kPluginBypass, bypassButton);
 
     // Component IDs for help system
     prevButton.setComponentID ("header.prevPreset");
@@ -127,14 +153,17 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     fullscreenButton.setComponentID ("header.fullscreen");
     outputGainSlider.setComponentID ("header.outputGain");
     outputWidthSlider.setComponentID ("header.outputWidth");
+    outputPanSlider.setComponentID ("header.outputPan");
+    gainScaleSlider.setComponentID ("header.gainScale");
+    bypassButton.setComponentID ("header.bypass");
 
 }
 
 HeaderToolbar::~HeaderToolbar()
 {
     presetManager.removeListener (this);
-    outputGainAttachment.reset();
-    outputWidthAttachment.reset();
+    knobAttachments.clear();
+    bypassAttachment.reset();
 }
 
 void HeaderToolbar::paint (juce::Graphics& g)
@@ -190,15 +219,18 @@ void HeaderToolbar::resized()
     // --- Right side: output knobs, fullscreen ---
     // Knob names sit to the left of each knob: the header is too short for a
     // label underneath (it used to get a 2 px tall box and was invisible).
-    auto widthArea = bounds.removeFromRight (70);
-    outputWidthSlider.setBounds (widthArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
-    outputWidthLabel.setJustificationType (juce::Justification::centredRight);
-    outputWidthLabel.setBounds (widthArea.withSizeKeepingCentre (widthArea.getWidth(), 16));
+    const std::tuple<juce::Slider&, juce::Label&, int> knobs[] = {
+        { outputWidthSlider, outputWidthLabel, 66 }, { outputGainSlider, outputGainLabel, 60 },
+        { outputPanSlider, outputPanLabel, 56 }, { gainScaleSlider, gainScaleLabel, 64 } };
+    for (const auto& [slider, label, width] : knobs)
+    {
+        auto area = bounds.removeFromRight (width);
+        slider.setBounds (area.removeFromRight (30).withSizeKeepingCentre (28, 28));
+        label.setBounds (area.withSizeKeepingCentre (area.getWidth(), 16));
+    }
 
-    auto outArea = bounds.removeFromRight (60);
-    outputGainSlider.setBounds (outArea.removeFromRight (30).withSizeKeepingCentre (28, 28));
-    outputGainLabel.setJustificationType (juce::Justification::centredRight);
-    outputGainLabel.setBounds (outArea.withSizeKeepingCentre (outArea.getWidth(), 16));
+    bounds.removeFromRight (6);
+    bypassButton.setBounds (bounds.removeFromRight (52).withSizeKeepingCentre (52, 22));
 
     bounds.removeFromRight (4);
 
@@ -250,21 +282,40 @@ void HeaderToolbar::mouseDown (const juce::MouseEvent& e)
     auto& midiLearn = processor.getMidiLearnManager();
     auto pos = e.getEventRelativeTo (this).getPosition();
 
-    if (outputGainSlider.getBounds().contains (pos))
+    struct Item { juce::Slider& slider; const char* id; const char* name; const char* toggle; const char* toggleName; };
+    const Item items[] = {
+        { outputGainSlider, ParamIDs::kOutputGain, "Output Gain", ParamIDs::kAutoGain, "Auto Gain" },
+        { outputWidthSlider, ParamIDs::kOutputWidth, "Output Width", nullptr, nullptr },
+        { outputPanSlider, ParamIDs::kOutputPan, "Output Pan", ParamIDs::kPanMode, "Between Mid and Side" },
+        { gainScaleSlider, ParamIDs::kGainScale, "Gain Scale", ParamIDs::kGainQ, "Bells Narrow with Gain" } };
+    for (const auto& item : items)
     {
-        MidiLearnHelper::showMidiLearnMenu (&outputGainSlider, midiLearn,
-                                             ParamIDs::kOutputGain, "Output Gain");
-        return;
-    }
+        if (! item.slider.getBounds().contains (pos))
+            continue;
 
-    if (outputWidthSlider.getBounds().contains (pos))
-    {
-        MidiLearnHelper::showMidiLearnMenu (&outputWidthSlider, midiLearn,
-                                             ParamIDs::kOutputWidth, "Output Width");
+        if (item.toggle == nullptr)
+        {
+            MidiLearnHelper::showMidiLearnMenu (&item.slider, midiLearn, item.id, item.name);
+            return;
+        }
+
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());
+        const auto* parameter = processor.getAPVTS().getParameter (item.toggle);
+        menu.addItem (item.toggleName, true, parameter->getValue() >= 0.5f, [this, id = item.toggle] { toggleParameter (id); });
+        menu.addSeparator();
+        menu.addItem ("MIDI Learn...", [this, item] { MidiLearnHelper::showMidiLearnMenu (&item.slider, processor.getMidiLearnManager(), item.id, item.name); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (item.slider).withDeletionCheck (*this));
         return;
     }
 
     Component::mouseDown (e);
+}
+
+void HeaderToolbar::toggleParameter (const char* id)
+{
+    auto* parameter = processor.getAPVTS().getParameter (id);
+    parameter->setValueNotifyingHost (parameter->getValue() >= 0.5f ? 0.0f : 1.0f);
 }
 
 void HeaderToolbar::showSaveDialog()

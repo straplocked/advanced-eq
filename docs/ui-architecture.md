@@ -37,13 +37,13 @@ AdvancedEQEditor (1000x600 default, resizable 750-1920 x 450-1080)
 +-- BottomControlStrip (bottom, 120px height, two rows)
     |-- Top row: band controls (shown when a band is selected)
     |   |-- bandLabel (colored dot + "Band N")
-    |   |-- typeSelector, slopeSelector, stereoSelector
+    |   |-- typeSelector, slopeControl, stereoSelector
     |   |-- freqSlider, gainSlider, qSlider (rotary knobs + value labels)
     |   +-- dynEnableButton, dynThresh/Range/Attack/Release knobs
     |
     +-- Bottom row: global toolbar (always visible, full width)
         |-- processModeSelector (Zero Latency / Natural Phase / Linear Phase)
-        |-- lpQualitySelector (Low / Medium / High)
+        |-- lpQualitySelector (Low to Maximum), or oversampling in Zero Latency mode
         |-- characterSelector (Clean / Smooth / Vintage / Aggressive)
         |-- phaseInvertButton, analyzerButton, freezeButton
         |-- matchButton, sketchButton, browseButton
@@ -98,17 +98,21 @@ The gesture rules live in `source/ui/components/GraphGestures.h` (pure, unit tes
 | Cmd + Alt + wheel | Gain and dynamic range, reverse-linked |
 | Cmd + click dot | Add to / remove from the selection |
 | Shift + click dot | Select every band between the focused one and this one (by frequency) |
+| Alt + click dot | Bypass the band |
 | Cmd + Alt + click dot | Next filter shape (selected bands) |
 | Alt + Shift + click dot | Next slope (selected bands) |
 | Double-click dot | Type values: frequency (`100`, `2k`, `2.5 kHz`, `A4`, `C#2+13`), Tab to gain, Tab to Q; Enter commits, Esc cancels |
 | Click empty space | New band when nothing is selected (spectrum grab still applies); with a selection, deselects |
 | Double-click / Cmd + click empty space | Always a new band; at the far left/right edge a high-/low-pass |
 | Alt + any creation | Dynamic band |
+| Drag the overall curve | Pulls a new band out of it |
+| Drag or wheel on the frequency scale | Zoom and move; double-click shows everything |
+| Cmd + C / Cmd + V | Copy and paste the selected bands, also between EQs |
 | Drag empty space (with a selection) | Selection box (Shift: add to the selection) |
 | Arrow keys | Left/right: frequency -/+ 1 semitone; up/down: gain -/+ 0.5 dB; Cmd + up/down: Q |
 | Delete / Backspace | Remove the selected bands |
 | Cmd + A / Esc | Select all / deselect (Esc also closes the cheat sheet) |
-| Right-click | Context menu (bypass/enable, delete, type, slope, stereo, reset, MIDI learn) |
+| Right-click | Context menu (bypass, delete, shape, slope, stereo, split into left/right or mid/side, invert, copy, paste, MIDI learn) |
 | Knobs in the band strip | Cmd + click or double-click resets to default; Shift + drag is fine |
 
 Drags open host change gestures (`beginChangeGesture` / `endChangeGesture`) for frequency, gain and Q of every selected band, so automation writes and host undo treat a drag as one move.

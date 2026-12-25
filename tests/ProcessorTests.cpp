@@ -35,14 +35,14 @@ namespace
     }
 
     void setBand (AdvancedEQProcessor& p, int band, FilterType type, float freq, float gain,
-                  float q = 1.0f, int slopeIndex = 1)
+                  float q = 1.0f, float slope = 12.0f)
     {
         setParam (p, ParamIDs::bandParam (band, ParamIDs::kActive), 1.0f);
         setParam (p, ParamIDs::bandParam (band, ParamIDs::kType), (float) (int) type);
         setParam (p, ParamIDs::bandParam (band, ParamIDs::kFrequency), freq);
         setParam (p, ParamIDs::bandParam (band, ParamIDs::kGain), gain);
         setParam (p, ParamIDs::bandParam (band, ParamIDs::kQ), q);
-        setParam (p, ParamIDs::bandParam (band, ParamIDs::kSlope), (float) slopeIndex);
+        setParam (p, ParamIDs::bandParam (band, ParamIDs::kSlope), slope);
     }
 
     bool setLayout (AdvancedEQProcessor& p, const juce::AudioChannelSet& set)
@@ -132,7 +132,7 @@ public:
             expect (setLayout (p, set));
             p.prepareToPlay (sr, 512);
             setBand (p, 0, FilterType::Bell, 1000.0f, 12.0f, 4.0f);
-            setBand (p, 1, FilterType::HighPass, 80.0f, 0.0f, 1.0f, 7);
+            setBand (p, 1, FilterType::HighPass, 80.0f, 0.0f, 1.0f, 96.0f);
             juce::MidiBuffer midi;
             int64_t phase = 0;
             bool finite = true;
@@ -199,7 +199,7 @@ public:
         {
             AdvancedEQProcessor p;
             p.prepareToPlay (sr, 512);
-            setBand (p, 0, FilterType::HighPass, 100.0f, 0.0f, 0.7071f, 3);
+            setBand (p, 0, FilterType::HighPass, 100.0f, 0.0f, 1.0f, 24.0f);
             setParam (p, ParamIDs::kProcessMode, 2.0f);
             runSine (p, 1000.0, sr, 512, 0.2);
             pumpMessages (600);     // let the kernel thread + convolver swap in the IR
@@ -277,6 +277,7 @@ public:
                 p.prepareToPlay (sr, 512);
                 setBand (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f);
                 setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+                setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
                 setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -30.0f);
                 setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
             };
@@ -417,10 +418,11 @@ public:
         {
             p.prepareToPlay (sr, 512);
             setBand (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
             setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
-            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralThresh), -40.0f);
-            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralRange), -12.0f);
-            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralRatio), 20.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), -40.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynRange), -12.0f);
         };
 
         beginTest ("Spectral band only acts in its own region");
@@ -442,8 +444,10 @@ public:
             AdvancedEQProcessor p;
             p.prepareToPlay (sr, 512);
             setBand (p, 0, FilterType::Bell, 5000.0f, 0.0f, 2.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynEnabled), 1.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynAuto), 0.0f);
             setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralOn), 1.0f);
-            setParam (p, ParamIDs::bandParam (0, ParamIDs::kSpectralThresh), 0.0f);
+            setParam (p, ParamIDs::bandParam (0, ParamIDs::kDynThresh), 0.0f);
             juce::AudioBuffer<float> b (2, 512);
             juce::MidiBuffer midi;
             b.clear();

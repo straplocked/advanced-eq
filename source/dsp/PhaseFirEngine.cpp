@@ -33,23 +33,49 @@ namespace
         }
     }
 
-    /** Zero-phase real spectrum (n/2 + 1 bins) -> causal symmetric FIR
-        centred at n/2, Kaiser windowed. */
-    void zeroPhaseKernel (const std::vector<double>& spectrum, float* out, int n, juce::dsp::FFT& fft)
+    using Spectrum = std::vector<std::complex<double>>;
+
+    /** Spectrum (gridSize/2 + 1 bins) -> impulse response, with time 0 at `delay`. */
+    std::vector<float> impulseResponse (const Spectrum& spectrum, int gridSize, int delay, juce::dsp::FFT& fft)
     {
-        std::vector<float> data ((size_t) n * 2, 0.0f);
-        const int half = n / 2;
+        std::vector<float> data ((size_t) gridSize * 2, 0.0f);
+        const int half = gridSize / 2;
         for (int k = 0; k <= half; ++k)
-            data[(size_t) (k * 2)] = (float) spectrum[(size_t) k];
-        for (int k = 1; k < half; ++k)
-            data[(size_t) ((n - k) * 2)] = data[(size_t) (k * 2)];
-
+        {
+            const double turn = (double) (((juce::int64) k * delay) % gridSize) / gridSize;
+            const auto value = spectrum[(size_t) k] * std::polar (1.0, -juce::MathConstants<double>::twoPi * turn);
+            data[(size_t) (2 * k)] = (float) value.real();
+            data[(size_t) (2 * k + 1)] = (float) value.imag();
+        }
         fft.performRealOnlyInverseTransform (data.data());
+        return data;
+    }
 
-        for (int i = 0; i < n; ++i)
-            out[i] = data[(size_t) ((i + half) % n)];
+    /** At Nyquist the response of a digital filter is real. Ending the phase
+        of an analog filter there abruptly would ring at that frequency, long
+        before the sound; it glides there over the top of the spectrum. */
+    void easePhaseIntoNyquist (Spectrum& spectrum)
+    {
+        const size_t last = spectrum.size() - 1;
+        const size_t first = last * 7 / 10;
+        const double pi = juce::MathConstants<double>::pi;
 
-        applyKaiserWindow (out, n, 8.0f);
+        std::vector<double> phase (last - first + 1);
+        double previous = std::arg (spectrum[first]);
+        for (size_t i = 0; i < phase.size(); ++i)
+        {
+            double p = std::arg (spectrum[first + i]);
+            p += 2.0 * pi * std::round ((previous - p) / (2.0 * pi));
+            phase[i] = previous = p;
+        }
+
+        const double target = pi * std::round (phase.back() / pi);
+        for (size_t i = 0; i < phase.size(); ++i)
+        {
+            const double t = (double) i / (double) (phase.size() - 1);
+            const double mix = 0.5 - 0.5 * std::cos (pi * t);
+            spectrum[first + i] = std::polar (std::abs (spectrum[first + i]), phase[i] + mix * (target - phase[i]));
+        }
     }
 
     /** acc += x * h over `bins` complex values (interleaved re/im). Plain
@@ -67,14 +93,6 @@ namespace
             acc[2 * k]     += xr * hr - xi * hi;
             acc[2 * k + 1] += xr * hi + xi * hr;
         }
-    }
-
-    bool isFlat (const std::vector<double>& db)
-    {
-        for (auto v : db)
-            if (std::abs (v) > 1.0e-9)
-                return false;
-        return true;
     }
 }
 
@@ -100,11 +118,13 @@ void PhaseFirEngine::prepare (double sr, int maxBlock, int numCh)
         ++epoch;
 
         // Partition size: the host block rounded up to a power of two
-        // (fewer, cheaper calls), within 128..1024 samples. Zero latency for
+        // (fewer, cheaper calls), within 512..1024 samples. Zero latency for
         // any block size: partial partitions are convolved every call.
-        partitionSize = juce::jlimit (128, 1024, juce::nextPowerOfTwo (maxBlockSize));
+        partitionSize = juce::jlimit (512, 1024, juce::nextPowerOfTwo (maxBlockSize));
         numBins = partitionSize + 1;
-        maxPartitions = kMaxKernelSize / partitionSize;
+        if (phase == Phase::Natural)
+            kernelSize.store (sampleRate <= 50000.0 ? 16384 : sampleRate <= 100000.0 ? 32768 : 65536);
+        maxPartitions = (phase == Phase::Linear ? kMaxKernelSize : kernelSize.load()) / partitionSize;
         fft = std::make_unique<juce::dsp::FFT> ((int) std::round (std::log2 ((double) (2 * partitionSize))));
         fftWork.assign ((size_t) (4 * partitionSize), 0.0f);
 
@@ -223,10 +243,10 @@ void PhaseFirEngine::setKernelSize (int size)
     requestKernelUpdate();
 }
 
-void PhaseFirEngine::setMagnitudeCallback (GroupMagnitudeCallback callback)
+void PhaseFirEngine::setResponseCallback (GroupResponseCallback callback)
 {
     std::lock_guard<std::mutex> lock (callbackMutex);
-    magnitudeCallback = std::move (callback);
+    responseCallback = std::move (callback);
 }
 
 void PhaseFirEngine::requestKernelUpdate()
@@ -478,145 +498,90 @@ void PhaseFirEngine::process (juce::AudioBuffer<float>& buffer)
     samplesSinceReset += total;
 }
 
-void PhaseFirEngine::designLinear (int n, const std::array<std::vector<double>, kNumGroups>& db,
-                                   TimeKernels& out) const
-{
-    const int bins = n / 2 + 1;
-    std::vector<double> dl ((size_t) bins), dr ((size_t) bins), xl ((size_t) bins),
-                        xr ((size_t) bins), st ((size_t) bins);
-    double maxDiff = 0.0;
-
-    for (int k = 0; k < bins; ++k)
-    {
-        auto g = [&] (int grp) { return std::pow (10.0, db[(size_t) grp][(size_t) k] / 20.0); };
-        const double s = g (kStereo), l = g (kLeft), r = g (kRight), m = g (kMid), sd = g (kSide);
-        const double sum = 0.5 * (m + sd), diff = 0.5 * (m - sd);
-        dl[(size_t) k] = s * l * sum;
-        dr[(size_t) k] = s * r * sum;
-        xl[(size_t) k] = s * r * diff;   // R input -> L output
-        xr[(size_t) k] = s * l * diff;   // L input -> R output
-        st[(size_t) k] = s;
-        maxDiff = std::max (maxDiff, std::abs (diff));
-    }
-
-    juce::dsp::FFT fft ((int) std::round (std::log2 ((double) n)));
-    out.direct.setSize (2, n);
-    out.cross.setSize (2, n);
-    zeroPhaseKernel (dl, out.direct.getWritePointer (0), n, fft);
-    zeroPhaseKernel (dr, out.direct.getWritePointer (1), n, fft);
-    zeroPhaseKernel (xl, out.cross.getWritePointer (0), n, fft);
-    zeroPhaseKernel (xr, out.cross.getWritePointer (1), n, fft);
-    out.crossNeeded = maxDiff > 1.0e-7;
-
-    out.stereo.assign ((size_t) n, 0.0f);
-    zeroPhaseKernel (st, out.stereo.data(), n, fft);
-}
-
-void PhaseFirEngine::designMinimum (int n, const std::array<std::vector<double>, kNumGroups>& db,
-                                    TimeKernels& out) const
-{
-    // Minimum-phase spectrum of each group via the real cepstrum on a grid
-    // 4x longer than the kernel, so the low-frequency shape survives.
-    using C = juce::dsp::Complex<float>;
-    const int fftSize = n * 4;
-    juce::dsp::FFT fft ((int) std::round (std::log2 ((double) fftSize)));
-
-    std::array<std::vector<C>, kNumGroups> spec;
-    std::vector<C> a ((size_t) fftSize), b ((size_t) fftSize);
-
-    for (int grp = 0; grp < kNumGroups; ++grp)
-    {
-        auto& s = spec[(size_t) grp];
-        s.assign ((size_t) fftSize, C (1.0f, 0.0f));
-        if (isFlat (db[(size_t) grp]))
-            continue;
-
-        for (int k = 0; k < fftSize; ++k)
-        {
-            const int bin = (k <= fftSize / 2) ? k : fftSize - k;
-            a[(size_t) k] = C ((float) (db[(size_t) grp][(size_t) bin] * (std::log (10.0) / 20.0)), 0.0f);
-        }
-
-        fft.perform (a.data(), b.data(), true);            // real cepstrum
-
-        for (int i = 0; i < fftSize; ++i)                  // fold to causal
-        {
-            float w = 0.0f;
-            if (i == 0 || i == fftSize / 2) w = 1.0f;
-            else if (i < fftSize / 2)       w = 2.0f;
-            a[(size_t) i] = C (b[(size_t) i].real() * w, 0.0f);
-        }
-
-        fft.perform (a.data(), b.data(), false);
-        for (int k = 0; k < fftSize; ++k)
-            s[(size_t) k] = std::exp (b[(size_t) k]);
-    }
-
-    auto toKernel = [&] (const std::vector<C>& spectrum, float* dest)
-    {
-        fft.perform (spectrum.data(), b.data(), true);
-        for (int i = 0; i < n; ++i)
-            dest[i] = b[(size_t) i].real();
-
-        // Fade out the last quarter of the truncated response (half Hann)
-        const int fadeLen = n / 4;
-        for (int i = 0; i < fadeLen; ++i)
-            dest[n - fadeLen + i] *= 0.5f * (1.0f + std::cos (juce::MathConstants<float>::pi
-                                                               * (float) (i + 1) / (float) fadeLen));
-    };
-
-    std::vector<C> dl ((size_t) fftSize), dr ((size_t) fftSize), xl ((size_t) fftSize), xr ((size_t) fftSize);
-    float maxDiff = 0.0f;
-    for (int k = 0; k < fftSize; ++k)
-    {
-        const auto s = spec[kStereo][(size_t) k], l = spec[kLeft][(size_t) k], r = spec[kRight][(size_t) k];
-        const auto sum = 0.5f * (spec[kMid][(size_t) k] + spec[kSide][(size_t) k]);
-        const auto diff = 0.5f * (spec[kMid][(size_t) k] - spec[kSide][(size_t) k]);
-        dl[(size_t) k] = s * l * sum;
-        dr[(size_t) k] = s * r * sum;
-        xl[(size_t) k] = s * r * diff;
-        xr[(size_t) k] = s * l * diff;
-        maxDiff = std::max (maxDiff, std::abs (diff));
-    }
-
-    out.direct.setSize (2, n);
-    out.cross.setSize (2, n);
-    toKernel (dl, out.direct.getWritePointer (0));
-    toKernel (dr, out.direct.getWritePointer (1));
-    toKernel (xl, out.cross.getWritePointer (0));
-    toKernel (xr, out.cross.getWritePointer (1));
-    out.crossNeeded = maxDiff > 1.0e-7f;
-
-    out.stereo.assign ((size_t) n, 0.0f);
-    toKernel (spec[kStereo], out.stereo.data());
-}
-
 std::unique_ptr<PhaseFirEngine::KernelSet> PhaseFirEngine::designKernels()
 {
     std::lock_guard<std::mutex> lock (callbackMutex);
-    if (! magnitudeCallback || sampleRate <= 0.0)
+    if (! responseCallback || sampleRate <= 0.0)
         return nullptr;
 
+    const bool linear = phase == Phase::Linear;
     const int n = kernelSize.load();
-    const int fftSize = (phase == Phase::Linear) ? n : n * 4;
-    const int bins = fftSize / 2 + 1;
+    const int gridSize = linear ? n : n * 2;
+    const size_t bins = (size_t) (gridSize / 2 + 1);
 
-    std::vector<double> freqs ((size_t) bins);
-    for (int k = 0; k < bins; ++k)
-        freqs[(size_t) k] = (double) k * sampleRate / (double) fftSize;
+    std::vector<double> freqs (bins);
+    for (size_t k = 0; k < bins; ++k)
+        freqs[k] = (double) k * sampleRate / (double) gridSize;
 
-    std::array<std::vector<double>, kNumGroups> db;
-    for (int grp = 0; grp < kNumGroups; ++grp)
+    // An empty spectrum stands for "no change"
+    std::array<Spectrum, kNumGroups> groups;
+    for (int g = 0; g < kNumGroups; ++g)
     {
-        db[(size_t) grp].assign ((size_t) bins, 0.0);
-        magnitudeCallback (grp, freqs.data(), db[(size_t) grp].data(), bins);
+        auto& spectrum = groups[(size_t) g];
+        spectrum.resize (bins);
+        if (! responseCallback (g, freqs.data(), spectrum.data(), (int) bins))
+            spectrum.clear();
+        else if (linear)
+            for (auto& value : spectrum)
+                value = std::abs (value);
+        else
+            easePhaseIntoNyquist (spectrum);
     }
 
+    auto at = [&groups] (int g, size_t k) { return groups[(size_t) g].empty() ? std::complex<double> (1.0) : groups[(size_t) g][k]; };
+
+    juce::dsp::FFT gridFft ((int) std::round (std::log2 ((double) gridSize)));
+    const int delay = linear ? n / 2 : kNaturalLatency;
+
+    auto toKernel = [&] (float* dest, auto&& valueAt)
+    {
+        Spectrum spectrum (bins);
+        for (size_t k = 0; k < bins; ++k)
+            spectrum[k] = valueAt (k);
+        const auto response = impulseResponse (spectrum, gridSize, delay, gridFft);
+        std::copy_n (response.begin(), n, dest);
+
+        if (linear)
+        {
+            applyKaiserWindow (dest, n, 8.0f);
+            return;
+        }
+
+        // Half Hann fades: into what little rings ahead, and out of the tail
+        auto fade = [] (float x) { return 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * x); };
+        const int fadeIn = delay / 2, fadeOut = n / 4;
+        for (int i = 0; i < fadeIn; ++i)
+            dest[i] *= fade ((float) i / (float) fadeIn);
+        for (int i = 0; i < fadeOut; ++i)
+            dest[n - 1 - i] *= fade ((float) i / (float) fadeOut);
+    };
+
     TimeKernels tk;
-    if (phase == Phase::Linear)
-        designLinear (n, db, tk);
+    tk.crossNeeded = ! (groups[kMid].empty() && groups[kSide].empty());
+    tk.direct.setSize (2, n);
+    tk.cross.setSize (2, n);
+    tk.stereo.assign ((size_t) n, 0.0f);
+
+    auto sum = [&at] (size_t k) { return 0.5 * (at (kMid, k) + at (kSide, k)); };
+    auto diff = [&at] (size_t k) { return 0.5 * (at (kMid, k) - at (kSide, k)); };
+
+    toKernel (tk.stereo.data(), [&] (size_t k) { return at (kStereo, k); });
+    if (! tk.crossNeeded && groups[kLeft].empty() && groups[kRight].empty())
+    {
+        tk.direct.copyFrom (0, 0, tk.stereo.data(), n);
+        tk.direct.copyFrom (1, 0, tk.stereo.data(), n);
+    }
     else
-        designMinimum (n, db, tk);
+    {
+        toKernel (tk.direct.getWritePointer (0), [&] (size_t k) { return at (kStereo, k) * at (kLeft, k) * sum (k); });
+        toKernel (tk.direct.getWritePointer (1), [&] (size_t k) { return at (kStereo, k) * at (kRight, k) * sum (k); });
+    }
+    if (tk.crossNeeded)
+    {
+        // R input -> L output, and L -> R
+        toKernel (tk.cross.getWritePointer (0), [&] (size_t k) { return at (kStereo, k) * at (kRight, k) * diff (k); });
+        toKernel (tk.cross.getWritePointer (1), [&] (size_t k) { return at (kStereo, k) * at (kLeft, k) * diff (k); });
+    }
 
     auto set = partition (tk, n);
     set->epoch = epoch.load();

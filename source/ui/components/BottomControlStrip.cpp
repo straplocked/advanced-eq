@@ -5,6 +5,7 @@
  */
 
 #include "BottomControlStrip.h"
+#include "GraphGestures.h"
 #include "MidiLearnHelper.h"
 #include "../../utils/FrequencyUtils.h"
 #include "../../utils/Constants.h"
@@ -22,12 +23,10 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     // Type selector
     typeSelector.addItemList (ParamIDs::getFilterTypeNames(), 1);
     typeSelector.setJustificationType (juce::Justification::centred);
-    typeSelector.onChange = [this] { updateSlopeEnabled(); };
+    typeSelector.onChange = [this] { updateDependentControls(); };
     addChildComponent (typeSelector);
 
     // Slope selector
-    slopeSelector.addItemList (ParamIDs::getSlopeNames(), 1);
-    slopeSelector.setJustificationType (juce::Justification::centred);
     addChildComponent (slopeSelector);
 
     // Stereo placement selector
@@ -82,7 +81,24 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     // Dynamic EQ controls
     dynEnableButton.setClickingTogglesState (true);
     dynEnableButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff9e6b).withAlpha (0.3f));
+    dynEnableButton.onClick = [this] { updateDependentControls(); };
     addChildComponent (dynEnableButton);
+
+    for (auto* button : { &bypassButton, &spectralButton, &autoThresholdButton, &sidechainButton, &triggerButton, &spectralTiltButton })
+    {
+        button->setClickingTogglesState (true);
+        button->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff9e6b).withAlpha (0.3f));
+        button->onClick = [this] { updateDependentControls(); };
+        addChildComponent (button);
+    }
+    bypassButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff6b6b).withAlpha (0.35f));
+
+    // You hear the trigger range while you move it
+    for (auto* slider : { &triggerLowSlider, &triggerHighSlider })
+    {
+        slider->onDragStart = [this] { processor.setTriggerAudition (selectedBand); };
+        slider->onDragEnd = [this] { processor.setTriggerAudition (-1); };
+    }
 
     auto setupDynKnob = [] (juce::Slider& slider)
     {
@@ -94,6 +110,12 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     setupDynKnob (dynRangeSlider);
     setupDynKnob (dynAttackSlider);
     setupDynKnob (dynReleaseSlider);
+    for (auto* slider : { &triggerLowSlider, &triggerHighSlider, &densitySlider })
+    {
+        setupDynKnob (*slider);
+        slider->onValueChange = [this] { updateValueLabels(); };
+        addChildComponent (slider);
+    }
 
     addChildComponent (dynThreshSlider);
     addChildComponent (dynRangeSlider);
@@ -115,12 +137,28 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     setupKnobModifiers (dynRangeSlider, 0.0);
     setupKnobModifiers (dynAttackSlider, 10.0);
     setupKnobModifiers (dynReleaseSlider, 100.0);
+    setupKnobModifiers (triggerLowSlider, 200.0);
+    setupKnobModifiers (triggerHighSlider, 5000.0);
+    setupKnobModifiers (densitySlider, 50.0);
+    slopeSelector.setDoubleClickReturnValue (false, Slope::kDefault);
+
+    // Right-click menus
+    for (juce::Slider* slider : std::initializer_list<juce::Slider*> { &freqSlider, &gainSlider, &qSlider, &slopeSelector,
+                                                                       &dynThreshSlider, &dynRangeSlider, &dynAttackSlider, &dynReleaseSlider,
+                                                                       &triggerLowSlider, &triggerHighSlider, &densitySlider })
+        slider->addMouseListener (this, false);
 
     setupLabel (dynThreshLabel);
     setupLabel (dynRangeLabel);
     setupLabel (dynAttackLabel);
     setupLabel (dynReleaseLabel);
 
+    for (auto* label : { &triggerLowLabel, &triggerHighLabel, &densityLabel })
+    {
+        setupLabel (*label);
+        label->setBorderSize ({ 0, 0, 0, 0 });
+        addChildComponent (label);
+    }
     addChildComponent (dynThreshLabel);
     addChildComponent (dynRangeLabel);
     addChildComponent (dynAttackLabel);
@@ -146,6 +184,12 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     setupTitleLabel (dynAttackTitleLabel, "Attack");
     setupTitleLabel (dynReleaseTitleLabel, "Release");
 
+    setupTitleLabel (triggerLowTitleLabel, "From");
+    setupTitleLabel (triggerHighTitleLabel, "To");
+    setupTitleLabel (densityTitleLabel, "Density");
+    for (auto* label : { &triggerLowTitleLabel, &triggerHighTitleLabel, &densityTitleLabel })
+        addChildComponent (label);
+
     addChildComponent (typeTitleLabel);
     addChildComponent (slopeTitleLabel);
     addChildComponent (stereoTitleLabel);
@@ -169,6 +213,17 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     dynRangeSlider.setComponentID ("bottom.dynRangeKnob");
     dynAttackSlider.setComponentID ("bottom.dynAttackKnob");
     dynReleaseSlider.setComponentID ("bottom.dynReleaseKnob");
+    bypassButton.setComponentID ("bottom.bandBypass");
+    soloButton.setComponentID ("bottom.solo");
+    spectralButton.setComponentID ("bottom.spectral");
+    autoThresholdButton.setComponentID ("bottom.autoThreshold");
+    sidechainButton.setComponentID ("bottom.sidechain");
+    triggerButton.setComponentID ("bottom.trigger");
+    triggerLowSlider.setComponentID ("bottom.triggerLow");
+    triggerHighSlider.setComponentID ("bottom.triggerHigh");
+    densitySlider.setComponentID ("bottom.density");
+    spectralTiltButton.setComponentID ("bottom.spectralTilt");
+    oversamplingSelector.setComponentID ("bottom.oversampling");
 
     // --- Global tools (right zone, always visible) ---
     auto& apvts = processor.getAPVTS();
@@ -223,6 +278,15 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     };
     addAndMakeVisible (clashButton);
 
+    // The EQs of all tracks
+    allEqsButton.setColour (juce::TextButton::buttonOnColourId, ColourPalette::compositeCurve().withAlpha (0.3f));
+    allEqsButton.onClick = [this]
+    {
+        if (onAllEqsClicked)
+            onAllEqsClicked();
+    };
+    addAndMakeVisible (allEqsButton);
+
     // Sketch toggle
     sketchButton.setClickingTogglesState (true);
     sketchButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffffcc00).withAlpha (0.3f));
@@ -254,6 +318,14 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     lpQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         apvts, ParamIDs::kLinearPhaseQuality, lpQualitySelector);
 
+    int id = 1;
+    for (const auto& factor : ParamIDs::getOversamplingNames())
+        oversamplingSelector.addItem ("OS " + factor, id++);
+    oversamplingSelector.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (oversamplingSelector);
+    oversamplingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        apvts, ParamIDs::kOversample, oversamplingSelector);
+
     // MIDI Map panel toggle
     midiMapButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     midiMapButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
@@ -271,6 +343,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     freezeButton.setComponentID ("bottom.freeze");
     matchButton.setComponentID ("bottom.match");
     clashButton.setComponentID ("bottom.clashes");
+    allEqsButton.setComponentID ("bottom.allEqs");
     sketchButton.setComponentID ("bottom.sketch");
     midiPCButton.setComponentID ("bottom.midiPC");
     midiMapButton.setComponentID ("bottom.midiMap");
@@ -283,6 +356,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
 BottomControlStrip::~BottomControlStrip()
 {
     processor.setSoloBand (-1); // never leave a solo active without its UI
+    processor.setTriggerAudition (-1);
 
     // Global tool attachments
     phaseInvertAttachment.reset();
@@ -290,20 +364,10 @@ BottomControlStrip::~BottomControlStrip()
     analyzerAttachment.reset();
     processModeAttachment.reset();
     lpQualityAttachment.reset();
+    oversamplingAttachment.reset();
     midiPCAttachment.reset();
 
-    // Band-specific attachments
-    freqAttachment.reset();
-    gainAttachment.reset();
-    qAttachment.reset();
-    typeAttachment.reset();
-    slopeAttachment.reset();
-    stereoAttachment.reset();
-    dynEnableAttachment.reset();
-    dynThreshAttachment.reset();
-    dynRangeAttachment.reset();
-    dynAttackAttachment.reset();
-    dynReleaseAttachment.reset();
+    clearAttachments();
 }
 
 void BottomControlStrip::setSelectedBand (int bandIndex)
@@ -324,24 +388,14 @@ void BottomControlStrip::setSelectedBand (int bandIndex)
     if (selectedBand < 0)
     {
         setControlsVisible (false);
-        freqAttachment.reset();
-        gainAttachment.reset();
-        qAttachment.reset();
-        typeAttachment.reset();
-        slopeAttachment.reset();
-        stereoAttachment.reset();
-        dynEnableAttachment.reset();
-        dynThreshAttachment.reset();
-        dynRangeAttachment.reset();
-        dynAttackAttachment.reset();
-        dynReleaseAttachment.reset();
+        clearAttachments();
     }
     else
     {
         updateAttachments();
-        updateSlopeEnabled();
         updateValueLabels();
         setControlsVisible (true);
+        updateDependentControls();
         bandLabel.setText (juce::String (selectedBand + 1), juce::dontSendNotification);
         resized();
     }
@@ -363,6 +417,13 @@ void BottomControlStrip::setControlsVisible (bool visible)
     qLabel.setVisible (visible);
 
     soloButton.setVisible (visible);
+    bypassButton.setVisible (visible);
+    if (! visible)
+        for (auto* control : std::initializer_list<juce::Component*> {
+                 &spectralButton, &autoThresholdButton, &sidechainButton, &triggerButton, &spectralTiltButton,
+                 &triggerLowSlider, &triggerHighSlider, &densitySlider, &triggerLowLabel, &triggerHighLabel, &densityLabel,
+                 &triggerLowTitleLabel, &triggerHighTitleLabel, &densityTitleLabel })
+            control->setVisible (false);
 
     // Dynamic EQ controls
     dynEnableButton.setVisible (visible);
@@ -388,78 +449,100 @@ void BottomControlStrip::setControlsVisible (bool visible)
     dynReleaseTitleLabel.setVisible (visible);
 }
 
-void BottomControlStrip::updateAttachments()
+void BottomControlStrip::clearAttachments()
 {
-    auto& apvts = processor.getAPVTS();
-
-    // Must reset old attachments before creating new ones
-    freqAttachment.reset();
-    gainAttachment.reset();
-    qAttachment.reset();
-    typeAttachment.reset();
-    slopeAttachment.reset();
-    stereoAttachment.reset();
-    dynEnableAttachment.reset();
-    dynThreshAttachment.reset();
-    dynRangeAttachment.reset();
-    dynAttackAttachment.reset();
-    dynReleaseAttachment.reset();
-
-    if (selectedBand < 0)
-        return;
-
-    typeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kType), typeSelector);
-
-    slopeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kSlope), slopeSelector);
-
-    stereoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kStereo), stereoSelector);
-
-    freqAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kFrequency), freqSlider);
-
-    gainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kGain), gainSlider);
-
-    qAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kQ), qSlider);
-
-    // Dynamic EQ
-    dynEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kDynEnabled), dynEnableButton);
-
-    dynThreshAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kDynThresh), dynThreshSlider);
-
-    dynRangeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kDynRange), dynRangeSlider);
-
-    dynAttackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kDynAttack), dynAttackSlider);
-
-    dynReleaseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        apvts, ParamIDs::bandParam (selectedBand, ParamIDs::kDynRelease), dynReleaseSlider);
+    bandComboAttachments.clear();
+    bandSliderAttachments.clear();
+    bandButtonAttachments.clear();
 }
 
-void BottomControlStrip::updateSlopeEnabled()
+void BottomControlStrip::updateAttachments()
 {
+    clearAttachments();     // before the new ones: they would write to the old band
     if (selectedBand < 0)
         return;
 
-    auto* typeParam = processor.getAPVTS().getRawParameterValue (
-        ParamIDs::bandParam (selectedBand, ParamIDs::kType));
-    auto type = static_cast<FilterType> ((int) typeParam->load());
+    auto& apvts = processor.getAPVTS();
+    auto id = [this] (const char* suffix) { return ParamIDs::bandParam (selectedBand, suffix); };
+    using APVTS = juce::AudioProcessorValueTreeState;
 
-    bool slopeApplies = (type == FilterType::LowPass
-                      || type == FilterType::HighPass
-                      || type == FilterType::LowShelf
-                      || type == FilterType::HighShelf)
-                    && type != FilterType::AllPass;
+    for (auto& [box, suffix] : { std::pair<juce::ComboBox&, const char*> { typeSelector, ParamIDs::kType },
+                                 { stereoSelector, ParamIDs::kStereo } })
+        bandComboAttachments.push_back (std::make_unique<APVTS::ComboBoxAttachment> (apvts, id (suffix), box));
 
-    slopeSelector.setEnabled (slopeApplies);
-    slopeSelector.setAlpha (slopeApplies ? 1.0f : 0.4f);
+    for (auto& [slider, suffix] : { std::pair<juce::Slider&, const char*> { freqSlider, ParamIDs::kFrequency },
+                                    { gainSlider, ParamIDs::kGain },
+                                    { qSlider, ParamIDs::kQ },
+                                    { slopeSelector, ParamIDs::kSlope },
+                                    { dynThreshSlider, ParamIDs::kDynThresh },
+                                    { dynRangeSlider, ParamIDs::kDynRange },
+                                    { dynAttackSlider, ParamIDs::kDynAttack },
+                                    { dynReleaseSlider, ParamIDs::kDynRelease },
+                                    { triggerLowSlider, ParamIDs::kDynLow },
+                                    { triggerHighSlider, ParamIDs::kDynHigh },
+                                    { densitySlider, ParamIDs::kSpectralDensity } })
+        bandSliderAttachments.push_back (std::make_unique<APVTS::SliderAttachment> (apvts, id (suffix), slider));
+
+    for (auto& [button, suffix] : { std::pair<juce::Button&, const char*> { dynEnableButton, ParamIDs::kDynEnabled },
+                                    { bypassButton, ParamIDs::kBypass },
+                                    { spectralButton, ParamIDs::kSpectralOn },
+                                    { autoThresholdButton, ParamIDs::kDynAuto },
+                                    { sidechainButton, ParamIDs::kDynSidechain },
+                                    { triggerButton, ParamIDs::kDynTrigger },
+                                    { spectralTiltButton, ParamIDs::kSpectralTilt } })
+        bandButtonAttachments.push_back (std::make_unique<APVTS::ButtonAttachment> (apvts, id (suffix), button));
+}
+
+void BottomControlStrip::updateDependentControls()
+{
+    // Without linear phase or a spectral band the resolution does nothing
+    const auto& global = processor.getAPVTS();
+    const int mode = (int) global.getRawParameterValue (ParamIDs::kProcessMode)->load();
+    bool usesResolution = mode == (int) ProcessingMode::LinearPhase;
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        usesResolution = usesResolution || processor.getBandAttachment (b).isSpectral();
+    lpQualitySelector.setVisible (usesResolution);
+    oversamplingSelector.setVisible (! usesResolution);
+    oversamplingSelector.setEnabled (mode == (int) ProcessingMode::ZeroLatency);
+    oversamplingSelector.setAlpha (oversamplingSelector.isEnabled() ? 1.0f : 0.4f);
+
+    if (selectedBand < 0)
+        return;
+
+    auto& bands = processor.getBandEditor();
+    const auto type = bands.getType (selectedBand);
+    const bool dynamic = bands.isOn (selectedBand, ParamIDs::kDynEnabled);
+    const bool spectral = bands.isOn (selectedBand, ParamIDs::kSpectralOn);
+    const bool freeTrigger = bands.isOn (selectedBand, ParamIDs::kDynTrigger);
+    const bool automatic = bands.isOn (selectedBand, ParamIDs::kDynAuto);
+
+    auto enable = [] (juce::Component& c, bool on)
+    {
+        c.setEnabled (on);
+        c.setAlpha (on ? 1.0f : 0.4f);
+    };
+
+    slopeSelector.setShape (type);
+    slopeSelector.setEnabled (Slope::appliesTo (type));     // dims itself
+    enable (gainSlider, GraphGestures::shapeHasGain (type));
+    enable (gainLabel, GraphGestures::shapeHasGain (type));
+
+    for (auto* c : std::initializer_list<juce::Component*> { &spectralButton, &autoThresholdButton, &sidechainButton,
+                                                             &dynRangeSlider, &dynRangeLabel, &dynAttackSlider, &dynAttackLabel,
+                                                             &dynReleaseSlider, &dynReleaseLabel, &triggerButton, &spectralTiltButton,
+                                                             &densitySlider, &triggerLowSlider, &triggerHighSlider })
+        enable (*c, dynamic);
+    enable (dynThreshSlider, dynamic && ! automatic);
+    enable (dynThreshLabel, dynamic);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &spectralButton, &autoThresholdButton, &sidechainButton })
+        c->setVisible (true);
+    for (auto* c : std::initializer_list<juce::Component*> { &densitySlider, &densityLabel, &densityTitleLabel, &spectralTiltButton })
+        c->setVisible (spectral);
+    triggerButton.setVisible (! spectral);
+    for (auto* c : std::initializer_list<juce::Component*> { &triggerLowSlider, &triggerLowLabel, &triggerLowTitleLabel,
+                                                             &triggerHighSlider, &triggerHighLabel, &triggerHighTitleLabel })
+        c->setVisible (! spectral && freeTrigger);
 }
 
 void BottomControlStrip::updateValueLabels()
@@ -472,7 +555,8 @@ void BottomControlStrip::updateValueLabels()
                      juce::dontSendNotification);
 
     // Dynamic EQ labels
-    dynThreshLabel.setText (pfs::ValueText::fixed (dynThreshSlider.getValue(), 1) + " dB",
+    dynThreshLabel.setText (autoThresholdButton.getToggleState() ? juce::String ("Auto")
+                                                                 : pfs::ValueText::fixed (dynThreshSlider.getValue(), 1) + " dB",
                             juce::dontSendNotification);
     dynRangeLabel.setText (pfs::ValueText::fixed (dynRangeSlider.getValue(), 1) + " dB",
                            juce::dontSendNotification);
@@ -480,15 +564,16 @@ void BottomControlStrip::updateValueLabels()
                             juce::dontSendNotification);
     dynReleaseLabel.setText (juce::String (dynReleaseSlider.getValue(), 0) + " ms",
                              juce::dontSendNotification);
+    triggerLowLabel.setText (FrequencyUtils::formatFrequency ((float) triggerLowSlider.getValue()), juce::dontSendNotification);
+    triggerHighLabel.setText (FrequencyUtils::formatFrequency ((float) triggerHighSlider.getValue()), juce::dontSendNotification);
+    densityLabel.setText (juce::String (juce::roundToInt (densitySlider.getValue())) + " %", juce::dontSendNotification);
 }
 
 void BottomControlStrip::timerCallback()
 {
+    updateDependentControls();
     if (selectedBand >= 0)
-    {
-        updateSlopeEnabled();
         updateValueLabels();
-    }
 
     // MIDI learn visual feedback
     bool nowLearning = processor.getMidiLearnManager().isLearning();
@@ -518,6 +603,10 @@ void BottomControlStrip::mouseDown (const juce::MouseEvent& e)
         { dynRangeSlider,   ParamIDs::kDynRange,    "Dyn Range" },
         { dynAttackSlider,  ParamIDs::kDynAttack,   "Dyn Attack" },
         { dynReleaseSlider, ParamIDs::kDynRelease,  "Dyn Release" },
+        { slopeSelector,    ParamIDs::kSlope,       "Slope" },
+        { triggerLowSlider, ParamIDs::kDynLow,      "Trigger Low" },
+        { triggerHighSlider, ParamIDs::kDynHigh,    "Trigger High" },
+        { densitySlider,    ParamIDs::kSpectralDensity, "Spectral Density" },
     };
 
     auto pos = e.getEventRelativeTo (this).getPosition();
@@ -601,7 +690,7 @@ void BottomControlStrip::resized()
     // Centre the toolbar controls within the full-width row
     int totalToolW = 100 + 2 + 70 + 2 + 85 + 2 + 26  // selectors + phase
                    + 12                                   // gap
-                   + 56 + 2 + 26 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
+                   + 56 + 2 + 26 + 2 + 52 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
     auto tb = toolbarRow.withSizeKeepingCentre (juce::jmin (totalToolW, toolbarRow.getWidth()),
                                                  toolbarRow.getHeight());
 
@@ -611,6 +700,7 @@ void BottomControlStrip::resized()
     tb.removeFromLeft (2);
     auto lpArea = tb.removeFromLeft (70);
     lpQualitySelector.setBounds (lpArea.withHeight (22).withCentre (lpArea.getCentre()));
+    oversamplingSelector.setBounds (lpQualitySelector.getBounds());
     tb.removeFromLeft (2);
     auto charArea = tb.removeFromLeft (85);
     characterSelector.setBounds (charArea.withHeight (22).withCentre (charArea.getCentre()));
@@ -626,6 +716,9 @@ void BottomControlStrip::resized()
     tb.removeFromLeft (2);
     auto freezeArea = tb.removeFromLeft (26);
     freezeButton.setBounds (freezeArea.withHeight (22).withCentre (freezeArea.getCentre()));
+    tb.removeFromLeft (2);
+    auto allArea = tb.removeFromLeft (52);
+    allEqsButton.setBounds (allArea.withHeight (22).withCentre (allArea.getCentre()));
     tb.removeFromLeft (2);
     auto clashArea = tb.removeFromLeft (56);
     clashButton.setBounds (clashArea.withHeight (22).withCentre (clashArea.getCentre()));
@@ -643,22 +736,39 @@ void BottomControlStrip::resized()
     midiMapButton.setBounds (midiMapArea.withHeight (22).withCentre (midiMapArea.getCentre()));
 
     // --- Top row: band controls (centred) ---
-    int knobSize = 50;
-    int knobAreaWidth = 70;
-    int dynKnobSize = 38;
-    int dynAreaWidth = 52;
+    // In small windows the controls move together
+    const bool narrow = getWidth() < 1040, smallest = getWidth() < 890;
+    const int knobSize = narrow ? 44 : 50;
+    const int knobAreaWidth = narrow ? 50 : 66;
+    const int dynKnobSize = narrow ? 34 : 38;
+    const int dynAreaWidth = smallest ? 38 : narrow ? 44 : 52;
+    const int buttonWidth = narrow ? 40 : 52;
+    const int dynButtonWidth = narrow ? 46 : 52;
+    const int typeWidth = smallest ? 66 : 84;
+    const int slopeWidth = smallest ? 66 : 76;
+    const int gap = narrow ? 3 : 7;
 
-    int totalBandW = 30 + 4          // band indicator + gap
-                   + 90 + 8          // type selector + gap
-                   + knobAreaWidth + 4 + knobAreaWidth + 4 + knobAreaWidth + 8  // freq/gain/Q + gaps
-                   + 80 + 8          // slope + gap
-                   + 70 + 4          // stereo + gap
-                   + 24 + 4          // solo + gap
-                   + 32 + 4          // dyn enable + gap
-                   + dynAreaWidth + 2 + dynAreaWidth + 2 + dynAreaWidth + 2 + dynAreaWidth; // dyn knobs
+    const int totalBandW = 30 + 4                       // band number
+                         + typeWidth + gap                     // type
+                         + 3 * knobAreaWidth + 8 + gap  // freq, gain, Q
+                         + slopeWidth + gap                     // slope
+                         + 62 + 4                       // stereo
+                         + 32 + gap                     // solo, bypass
+                         + dynButtonWidth + 4           // dynamic, spectral
+                         + 4 * dynAreaWidth + 6 + 4     // threshold, range, attack, release
+                         + buttonWidth + 4              // auto, sidechain
+                         + buttonWidth + 4 + 2 * dynAreaWidth;  // trigger or density
 
     auto bc = bounds.withSizeKeepingCentre (juce::jmin (totalBandW, bounds.getWidth()),
                                              bounds.getHeight());
+
+    // Two buttons on top of each other
+    auto stack = [] (juce::Rectangle<int> area, juce::Component& top, juce::Component& bottom)
+    {
+        area = area.withSizeKeepingCentre (area.getWidth(), 48);
+        top.setBounds (area.removeFromTop (22));
+        bottom.setBounds (area.removeFromBottom (22));
+    };
 
     // Band indicator area
     auto bandArea = bc.removeFromLeft (30);
@@ -667,11 +777,11 @@ void BottomControlStrip::resized()
     bc.removeFromLeft (4); // spacing
 
     // Type selector
-    auto typeArea = bc.removeFromLeft (90);
+    auto typeArea = bc.removeFromLeft (typeWidth);
     typeTitleLabel.setBounds (typeArea.removeFromTop (14));
     typeSelector.setBounds (typeArea.withHeight (24).withCentre (typeArea.getCentre()));
 
-    bc.removeFromLeft (8);
+    bc.removeFromLeft (gap);
 
     // Frequency knob
     auto freqArea = bc.removeFromLeft (knobAreaWidth);
@@ -698,32 +808,25 @@ void BottomControlStrip::resized()
     qSlider.setBounds (qArea.withSizeKeepingCentre (knobSize, knobSize));
     qLabel.setBounds (qValArea);
 
-    bc.removeFromLeft (8);
+    bc.removeFromLeft (gap);
 
     // Slope selector
-    auto slopeArea = bc.removeFromLeft (80);
+    auto slopeArea = bc.removeFromLeft (slopeWidth);
     slopeTitleLabel.setBounds (slopeArea.removeFromTop (14));
     slopeSelector.setBounds (slopeArea.withHeight (24).withCentre (slopeArea.getCentre()));
 
-    bc.removeFromLeft (8);
+    bc.removeFromLeft (gap);
 
     // Stereo selector
-    auto stereoArea = bc.removeFromLeft (70);
+    auto stereoArea = bc.removeFromLeft (62);
     stereoTitleLabel.setBounds (stereoArea.removeFromTop (14));
     stereoSelector.setBounds (stereoArea.withHeight (24).withCentre (stereoArea.getCentre()));
 
     bc.removeFromLeft (4);
 
-    // Solo button
-    auto soloArea = bc.removeFromLeft (24);
-    soloButton.setBounds (soloArea.withHeight (22).withCentre (soloArea.getCentre()));
-
-    bc.removeFromLeft (4);
-
-    // Dyn enable button
-    auto dynBtnArea = bc.removeFromLeft (32);
-    dynEnableButton.setBounds (dynBtnArea.withHeight (22).withCentre (dynBtnArea.getCentre()));
-
+    stack (bc.removeFromLeft (32), soloButton, bypassButton);
+    bc.removeFromLeft (gap);
+    stack (bc.removeFromLeft (dynButtonWidth), dynEnableButton, spectralButton);
     bc.removeFromLeft (4);
 
     // Threshold knob
@@ -759,4 +862,25 @@ void BottomControlStrip::resized()
     auto releaseVal = releaseArea.removeFromBottom (14);
     dynReleaseSlider.setBounds (releaseArea.withSizeKeepingCentre (dynKnobSize, dynKnobSize));
     dynReleaseLabel.setBounds (releaseVal);
+
+    bc.removeFromLeft (4);
+    stack (bc.removeFromLeft (buttonWidth), autoThresholdButton, sidechainButton);
+    bc.removeFromLeft (4);
+
+    // Trigger range, or density and tilt of a spectral band
+    const auto modeButton = bc.removeFromLeft (buttonWidth);
+    triggerButton.setBounds (modeButton.withSizeKeepingCentre (buttonWidth, 22));
+    spectralTiltButton.setBounds (triggerButton.getBounds());
+    bc.removeFromLeft (4);
+
+    auto placeKnob = [dynKnobSize] (juce::Rectangle<int> area, juce::Label& title, juce::Slider& knob, juce::Label& value)
+    {
+        title.setBounds (area.removeFromTop (12));
+        value.setBounds (area.removeFromBottom (14).expanded (3, 0));
+        knob.setBounds (area.withSizeKeepingCentre (dynKnobSize, dynKnobSize));
+    };
+    const auto first = bc.removeFromLeft (dynAreaWidth), second = bc.removeFromLeft (dynAreaWidth);
+    placeKnob (first, triggerLowTitleLabel, triggerLowSlider, triggerLowLabel);
+    placeKnob (second, triggerHighTitleLabel, triggerHighSlider, triggerHighLabel);
+    placeKnob (first, densityTitleLabel, densitySlider, densityLabel);
 }

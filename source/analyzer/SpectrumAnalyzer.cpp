@@ -20,11 +20,13 @@ void SpectrumAnalyzer::prepare (int numDisplayPoints)
     smoothedMagnitudes.assign ((size_t) numPoints, Constants::kAnalyzerMinDB);
     displayFrequencies.resize ((size_t) numPoints);
 
+    setView (0.0f, 1.0f);
+}
+
+void SpectrumAnalyzer::setView (float start, float span)
+{
     for (int i = 0; i < numPoints; ++i)
-    {
-        float normalized = (float) i / (float) (numPoints - 1);
-        displayFrequencies[(size_t) i] = MathUtils::normalizedToFrequency (normalized);
-    }
+        displayFrequencies[(size_t) i] = MathUtils::normalizedToFrequency (start + span * (float) i / (float) (numPoints - 1));
 }
 
 bool SpectrumAnalyzer::update (FFTProcessor& fftProcessor,

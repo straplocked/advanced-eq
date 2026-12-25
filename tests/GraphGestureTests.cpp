@@ -82,7 +82,7 @@ public:
 
         beginTest ("Dot clicks");
         expect (dotClickFor (none) == DotClick::Select);
-        expect (dotClickFor (alt) == DotClick::Select);          // Alt alone = axis-lock drag
+        expect (dotClickFor (alt) == DotClick::ToggleBypass);
         expect (dotClickFor (cmd) == DotClick::ToggleSelection);
         expect (dotClickFor (shift) == DotClick::RangeSelect);
         expect (dotClickFor (cmdAlt) == DotClick::NextShape);
