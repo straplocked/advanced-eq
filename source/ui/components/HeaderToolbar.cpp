@@ -11,7 +11,7 @@
 
 #include "HeaderToolbar.h"
 #include "MidiLearnHelper.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     : processor (p),
@@ -99,7 +99,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     outputWidthLabel.setText ("Width", juce::dontSendNotification);
     outputWidthLabel.setJustificationType (juce::Justification::centred);
-    outputWidthLabel.setFont (Fonts::getBody (11.0f));
+    outputWidthLabel.setFont (pfs::Fonts::getBody (11.0f));
     outputWidthLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
     addAndMakeVisible (outputWidthLabel);
 
@@ -111,7 +111,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     outputGainLabel.setText ("Out", juce::dontSendNotification);
     outputGainLabel.setJustificationType (juce::Justification::centred);
-    outputGainLabel.setFont (Fonts::getBody (11.0f));
+    outputGainLabel.setFont (pfs::Fonts::getBody (11.0f));
     outputGainLabel.setColour (juce::Label::textColourId, ColourPalette::axisText());
     addAndMakeVisible (outputGainLabel);
 
@@ -155,7 +155,7 @@ void HeaderToolbar::paint (juce::Graphics& g)
     g.drawLine (0.0f, bottomY - 0.5f, bounds.getRight(), bottomY - 0.5f, 1.0f);
 
     // Title with drop shadow (Audiowide branding font)
-    g.setFont (Fonts::getTitle (17.5f));
+    g.setFont (pfs::Fonts::getTitle (17.5f));
     g.setColour (juce::Colour (0x40000000));
     g.drawText ("ADVANCED EQ", 13, 1, 155, getHeight(), juce::Justification::centredLeft, true);
     g.setColour (ColourPalette::textBright());

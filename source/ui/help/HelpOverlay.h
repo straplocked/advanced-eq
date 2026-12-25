@@ -3,35 +3,30 @@
  * Copyright (C) 2024-2026 Advanced EQ contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <pfs_core/pfs_core.h>
 #include "../LookAndFeel/ColourPalette.h"
 #include "HelpTextDatabase.h"
 
-class HelpOverlay : public juce::Component,
-                    public juce::Timer
+/** Contextual help overlay: the shared pfs::HelpOverlay with this plugin's help text and colours. */
+class HelpOverlay : public pfs::HelpOverlay
 {
 public:
-    HelpOverlay();
-    ~HelpOverlay() override = default;
-
-    void paint (juce::Graphics& g) override;
-    void timerCallback() override;
+    HelpOverlay() : pfs::HelpOverlay (&HelpText::getHelpText, makeStyle()) {}
 
 private:
-    juce::String currentHelpText;
-    juce::Rectangle<int> currentTargetBounds;
-    juce::String lastHoveredID;
-    int hoverTicks = 0;
-    static constexpr int kHoverDelayTicks = 20; // ~1.3 seconds at 15 Hz
-    bool showingTooltip = false;
-
-    void drawHelpTooltip (juce::Graphics& g, const juce::String& text,
-                          juce::Rectangle<int> targetBounds);
-
-    juce::Component* findDeepestComponentWithID (juce::Component* root,
-                                                  juce::Point<int> pos);
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HelpOverlay)
+    static Style makeStyle()
+    {
+        Style s;
+        s.text       = ColourPalette::textBright();
+        s.fillTop    = ColourPalette::controlBar().withAlpha (0.92f);
+        s.fillBottom = ColourPalette::panelBottom().withAlpha (0.88f);
+        s.bevelLight = ColourPalette::bevelLight();
+        s.bevelDark  = ColourPalette::bevelDark();
+        s.outline    = ColourPalette::gridLine().withAlpha (0.5f);
+        s.skipIDs.add ("curve.display"); // the curve has its own tooltips
+        return s;
+    }
 };
