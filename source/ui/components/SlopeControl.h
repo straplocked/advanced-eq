@@ -46,7 +46,7 @@ public:
     void mouseUp (const juce::MouseEvent& e) override
     {
         juce::Slider::mouseUp (e);
-        if (isEnabled() && ! e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1 && ! e.mods.isAnyModifierKeyDown())
+        if (isEnabled() && ! e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1 && ! e.mods.isAnyModifierKeyDown() && ! e.mods.isPopupMenu())
             showMenu();
     }
 
@@ -87,6 +87,7 @@ private:
     void showMenu()
     {
         juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());
         const double now = Slope::clampFor (type, getValue());
         for (double step : Slope::kSteps)
             if (juce::exactlyEqual (Slope::clampFor (type, step), step))

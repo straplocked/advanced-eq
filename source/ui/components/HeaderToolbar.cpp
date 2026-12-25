@@ -300,6 +300,7 @@ void HeaderToolbar::mouseDown (const juce::MouseEvent& e)
         }
 
         juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());
         const auto* parameter = processor.getAPVTS().getParameter (item.toggle);
         menu.addItem (item.toggleName, true, parameter->getValue() >= 0.5f, [this, id = item.toggle] { toggleParameter (id); });
         menu.addSeparator();

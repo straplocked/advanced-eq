@@ -147,7 +147,12 @@ public:
         }
         g.setColour (isOwn ? ColourPalette::compositeCurve() : ColourPalette::textBright());
         g.setFont (pfs::Fonts::getBold (12.0f));
-        g.drawText (name + (isOwn ? " (this one)" : ""), titleArea.withTrimmedLeft (9), juce::Justification::centredLeft, true);
+        auto title = titleArea.withTrimmedLeft (9);
+        const juce::String mark = isOwn ? " (this one)" : "";
+        const int markWidth = juce::roundToInt (std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), mark)));
+        const int nameWidth = juce::roundToInt (std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name)));
+        g.drawText (name, title.removeFromLeft (juce::jmin (nameWidth, title.getWidth() - markWidth)), juce::Justification::centredLeft, true);
+        g.drawText (mark, title, juce::Justification::centredLeft, false);
 
         g.setColour (isOwn ? ColourPalette::compositeCurve().withAlpha (0.6f) : ColourPalette::gridLineStrong());
         g.drawRoundedRectangle (bounds, 4.0f, 1.0f);

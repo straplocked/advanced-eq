@@ -193,4 +193,6 @@ private:
     }
 
     static constexpr int kCoeffUpdateInterval = 4;
+    static constexpr float kInaudibleDb = 0.001f;   // smaller gain changes keep the coefficients
+    float configuredGain = 0.0f;
 };

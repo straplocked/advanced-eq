@@ -29,6 +29,17 @@ double ParamIDs::slopeFromText (const juce::String& text)
                                                        : juce::jlimit (0.0, Slope::kMax, text.getDoubleValue());
 }
 
+/** Hosts show this text: values without a step would come with seven decimals. */
+static juce::AudioParameterFloatAttributes rounded (int decimals, const juce::String& unit = {})
+{
+    return juce::AudioParameterFloatAttributes()
+        .withLabel (unit)
+        .withStringFromValueFunction ([decimals] (float v, int)
+        {
+            return decimals == 0 && v >= 100.0f ? juce::String (juce::roundToInt (v)) : juce::String (v, juce::jmax (1, decimals));
+        });
+}
+
 namespace ParameterLayout
 {
 
@@ -60,7 +71,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             bandName + " Frequency",
             juce::NormalisableRange<float> (
                 Constants::kMinFrequency, Constants::kMaxFrequency, 0.0f, 0.3f),
-            Constants::kDefaultFrequency));
+            Constants::kDefaultFrequency,
+            rounded (0, "Hz")));
 
         // Gain (-30 to +30 dB)
         layout.add (std::make_unique<juce::AudioParameterFloat> (
@@ -76,7 +88,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             bandName + " Q",
             juce::NormalisableRange<float> (
                 Constants::kMinQ, Constants::kMaxQ, 0.0f, 0.4f),
-            Constants::kDefaultQ));
+            Constants::kDefaultQ,
+            rounded (2)));
 
         // Slope: 0 to 96 dB/oct, and Brickwall at the top
         layout.add (std::make_unique<juce::AudioParameterFloat> (
@@ -123,7 +136,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             bandName + " Attack",
             juce::NormalisableRange<float> (
                 Constants::kMinAttack, Constants::kMaxAttack, 0.0f, 0.35f),
-            10.0f));
+            10.0f,
+            rounded (1, "ms")));
 
         // Dynamic EQ: Release (1 - 5000 ms, logarithmic)
         layout.add (std::make_unique<juce::AudioParameterFloat> (
@@ -131,7 +145,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             bandName + " Release",
             juce::NormalisableRange<float> (
                 Constants::kMinRelease, Constants::kMaxRelease, 0.0f, 0.35f),
-            100.0f));
+            100.0f,
+            rounded (1, "ms")));
     }
 
     // ---- Global Parameters ----
@@ -257,8 +272,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         layout.add (std::make_unique<juce::AudioParameterBool> (id (ParamIDs::kDynAuto), bandName + " Auto Threshold", true));
         layout.add (std::make_unique<juce::AudioParameterChoice> (id (ParamIDs::kDynTrigger), bandName + " Trigger",
                                                                   juce::StringArray { "Band", "Free" }, 0));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynLow), bandName + " Trigger Low", frequencies, 200.0f));
-        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynHigh), bandName + " Trigger High", frequencies, 5000.0f));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynLow), bandName + " Trigger Low", frequencies, 200.0f, rounded (0, "Hz")));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (id (ParamIDs::kDynHigh), bandName + " Trigger High", frequencies, 5000.0f, rounded (0, "Hz")));
     }
 
     // Scales the gains and dynamic ranges of all bands

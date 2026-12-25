@@ -152,6 +152,7 @@ void EqBand::configureFilters()
 
 void EqBand::setCoefficients (float freq, float q, float gain)
 {
+    configuredGain = gain;
     filters[0].setParameters (filterType, freq, q, gain, slope);
     for (int ch = 1; ch < numChannelsInUse; ++ch)
         filters[(size_t) ch].copyCoefficientsFrom (filters[0]);
@@ -337,7 +338,7 @@ void EqBand::run (float* const* data, const float* const* keys, int numChannels,
 
         // Recompute coefficients every kCoeffUpdateInterval samples
         // (tan/pow per section per channel was done every sample).
-        if ((i % kCoeffUpdateInterval) == 0)
+        if ((i % kCoeffUpdateInterval) == 0 && (isSmoothing || std::abs (gain - configuredGain) > kInaudibleDb))
             setCoefficients (freq, q, gain);
 
         if (! isFading)

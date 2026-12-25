@@ -142,6 +142,12 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     setupKnobModifiers (densitySlider, 50.0);
     slopeSelector.setDoubleClickReturnValue (false, Slope::kDefault);
 
+    // Right-click menus
+    for (juce::Slider* slider : std::initializer_list<juce::Slider*> { &freqSlider, &gainSlider, &qSlider, &slopeSelector,
+                                                                       &dynThreshSlider, &dynRangeSlider, &dynAttackSlider, &dynReleaseSlider,
+                                                                       &triggerLowSlider, &triggerHighSlider, &densitySlider })
+        slider->addMouseListener (this, false);
+
     setupLabel (dynThreshLabel);
     setupLabel (dynRangeLabel);
     setupLabel (dynAttackLabel);

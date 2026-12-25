@@ -180,6 +180,16 @@ public:
             expect (change (eq) > -4.0f, "softer: " + juce::String (change (eq)));
         }
 
+        beginTest ("Hosts show rounded values");
+        {
+            Eq eq;
+            eq.set (0, ParamIDs::kFrequency, 3199.99927f);
+            eq.set (0, ParamIDs::kQ, 1.2f);
+            auto text = [&] (const char* suffix) { return eq.p.getAPVTS().getParameter (ParamIDs::bandParam (0, suffix))->getCurrentValueAsText(); };
+            expectEquals (text (ParamIDs::kFrequency), juce::String ("3200"));
+            expectEquals (text (ParamIDs::kQ), juce::String ("1.20"));
+        }
+
         beginTest ("Free trigger: a band listens to the range it was given");
         for (bool free : { false, true })
         {
