@@ -73,13 +73,12 @@ source/
 │   ├── PresetData           # Serialization structures
 │   └── PresetMetadata       # Category/metadata types
 ├── midi/MidiLearnManager    # CC-to-parameter MIDI learn
-├── ipc/InstanceRegistry     # Cross-instance band collision detection
 ├── ui/                      # UI components
 │   ├── EqCurveDisplay       # Interactive curve + spectrum overlay + spectrum grab
 │   ├── HeaderToolbar        # Presets, mode, analog, analyzer, gain
 │   ├── BottomControlStrip   # Band parameter editing controls
 │   ├── BandControlPanel, EQMatchPanel, LevelMeter, PianoOverlay
-│   ├── PresetBrowserPanel, InstanceListPanel, HelpOverlay
+│   ├── PresetBrowserPanel, HelpOverlay (the track clash panel is in pfs-core)
 │   └── LookAndFeel/         # AdvancedEqLookAndFeel, ColourPalette, Fonts
 └── utils/
     ├── Constants.h          # 23 compile-time constants

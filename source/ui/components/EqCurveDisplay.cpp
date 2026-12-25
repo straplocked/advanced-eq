@@ -14,8 +14,8 @@
 #include "../../utils/FrequencyUtils.h"
 #include <pfs_core/pfs_core.h>
 
-EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p)
-    : processor (p)
+EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p, pfs::ClashMonitor& m)
+    : processor (p), clashMonitor (m)
 {
     // Pre-compute logarithmically spaced frequency points
     for (int i = 0; i < Constants::kCurveResolution; ++i)
@@ -114,9 +114,26 @@ void EqCurveDisplay::drawRangeButtons (juce::Graphics& g)
     }
 }
 
+void EqCurveDisplay::drawClashes (juce::Graphics& g)
+{
+    const pfs::ClashOverlay::Axes axes {
+        getLocalBounds().toFloat(),
+        [this] (float hz) { return frequencyToX (hz); },
+        [this] (float db) { return visualiserPost.dbToNormY (db) * (float) getHeight(); }
+    };
+    const auto colours = ColourPalette::clashColours();
+    if (processor.getTrackLink().isShownOnGraph())
+        pfs::ClashOverlay::paint (g, clashMonitor, axes, colours);
+    if (getSelectedClash)
+        if (const auto* clash = getSelectedClash())
+            pfs::ClashOverlay::paintSelection (g, *clash, axes, colours);
+}
+
 void EqCurveDisplay::timerCallback()
 {
     updateCurves();
+    if (isShowing())    // a hidden window should not keep all tracks analysing
+        clashMonitor.update();
 
     // Update spectrum analyzers (skip when frozen to keep last captured state)
     auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
@@ -333,6 +350,8 @@ void EqCurveDisplay::paint (juce::Graphics& g)
         g.drawLine (w - 0.5f, 0.0f, w - 0.5f, h, 1.0f);
     }
 
+    drawClashes (g);
+
     // Preview and sketch (lightweight, software-only)
     if (showPreview && ! sketchMode)
         drawPreviewCurve (g);
@@ -386,6 +405,7 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
         visualiserPre.paint (g, area, preStyle());
         visualiserPost.paint (g, area, postStyle());
     }
+    drawClashes (g);
 
     drawBandCurves (g);
     if (showPreview && ! sketchMode)
