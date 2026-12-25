@@ -9,6 +9,7 @@
 #include "MiniCurveDisplay.h"
 #include "../../ipc/InstanceRegistry.h"
 #include "../LookAndFeel/ColourPalette.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 /**
  * Scrollable panel showing all active plugin instances with mini curve displays.
@@ -47,13 +48,13 @@ public:
         g.drawRect (getLocalBounds(), 1);
 
         g.setColour (ColourPalette::textBright());
-        g.setFont (15.0f);
+        g.setFont (Fonts::getBody (15.0f));
         g.drawText ("Active Instances", 10, 6, 200, 20, juce::Justification::centredLeft);
 
         if (activeCount == 0)
         {
             g.setColour (ColourPalette::textDim());
-            g.setFont (12.0f);
+            g.setFont (Fonts::getBody (12.0f));
             g.drawText ("No other instances detected", getLocalBounds(),
                          juce::Justification::centred);
         }

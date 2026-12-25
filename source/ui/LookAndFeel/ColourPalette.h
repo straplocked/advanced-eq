@@ -47,7 +47,7 @@ namespace ColourPalette
     /** @brief Emphasized grid line color for major divisions. */
     inline juce::Colour gridLineStrong()    { return juce::Colour (0xff1e1e2c); }
     /** @brief Axis label text color. */
-    inline juce::Colour axisText()          { return juce::Colour (0xff6a7a6a); }
+    inline juce::Colour axisText()          { return juce::Colour (0xff7f8f7f); }
     /** @} */
 
     //----------------------------------------------------------------------
@@ -119,7 +119,7 @@ namespace ColourPalette
     /** @brief Bright text color for primary labels. */
     inline juce::Colour textBright()       { return juce::Colour (0xffe8e8e8); }
     /** @brief Dim text color for secondary labels. */
-    inline juce::Colour textDim()          { return juce::Colour (0xff5a6a5a); }
+    inline juce::Colour textDim()          { return juce::Colour (0xff8a9a8a); }
     /** @} */
 
     //----------------------------------------------------------------------

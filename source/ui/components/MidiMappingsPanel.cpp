@@ -5,12 +5,13 @@
  */
 
 #include "MidiMappingsPanel.h"
+#include "ui/LookAndFeel/Fonts.h"
 
 MidiMappingsPanel::MidiMappingsPanel (MidiLearnManager& ml)
     : midiLearn (ml)
 {
     titleLabel.setText ("MIDI Mappings", juce::dontSendNotification);
-    titleLabel.setFont (14.0f);
+    titleLabel.setFont (Fonts::getBody (14.0f));
     titleLabel.setColour (juce::Label::textColourId, ColourPalette::textBright());
     titleLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (titleLabel);
@@ -70,13 +71,13 @@ void MidiMappingsPanel::refreshMappings()
         auto* row = rows.add (new MappingRow());
 
         row->ccLabel.setText ("CC " + juce::String (cc), juce::dontSendNotification);
-        row->ccLabel.setFont (12.0f);
+        row->ccLabel.setFont (Fonts::getBody (12.0f));
         row->ccLabel.setColour (juce::Label::textColourId, juce::Colour (0xff66ccff));
         row->ccLabel.setJustificationType (juce::Justification::centredLeft);
         addAndMakeVisible (row->ccLabel);
 
         row->paramLabel.setText (mapping.parameterID, juce::dontSendNotification);
-        row->paramLabel.setFont (12.0f);
+        row->paramLabel.setFont (Fonts::getBody (12.0f));
         row->paramLabel.setColour (juce::Label::textColourId, ColourPalette::textBright());
         row->paramLabel.setJustificationType (juce::Justification::centredLeft);
         addAndMakeVisible (row->paramLabel);
@@ -109,7 +110,7 @@ void MidiMappingsPanel::paint (juce::Graphics& g)
 
     if (rows.isEmpty())
     {
-        g.setFont (12.0f);
+        g.setFont (Fonts::getBody (12.0f));
         g.setColour (ColourPalette::textDim());
         g.drawText ("No MIDI mappings.\nRight-click a knob to learn.",
                      getLocalBounds().reduced (12).withTrimmedTop (28),
