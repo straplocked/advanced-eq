@@ -45,7 +45,7 @@ M/S encode/decode is performed in-place on the buffer's two channels — no temp
 
 ### Single-Channel Processing
 
-`EqBand::processSingleChannel(float*, int)` uses `filterL` only for Left, Right, Mid, and Side placements. When a band's stereo placement changes, both filters are reset to prevent clicks from stale integrator state.
+`EqBand::processSingleChannel(float*, int)` uses `filterL` only for Left, Right, Mid, and Side placements. When a band's stereo placement changes, the band fades out in the old placement (10 ms), its filters are reset, and it fades in at the new one (`EqBand::beginBlock`).
 
 ## UI Changes
 
