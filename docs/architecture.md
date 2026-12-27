@@ -68,7 +68,7 @@ AdvancedEQProcessor
 |-- BandParameterAttachment (x24)
 |   +-- ParameterIDs (band_XX_suffix convention)
 |-- PresetManager
-|   +-- FactoryPresets (57 hardcoded presets)
+|   +-- FactoryPresets (129 presets)
 +-- APVTS (ParameterLayout: 504 band + 18 global = 522 params)
 
 AdvancedEQEditor
@@ -108,8 +108,7 @@ source/
 |   |-- ParameterLayout.h / .cpp    APVTS layout factory (522 parameters)
 |   +-- BandParameterAttachment.h   Atomic param caching for audio thread
 |-- presets/
-|   |-- PresetData.h                BandPreset and Preset structs
-|   |-- FactoryPresets.h / .cpp     57 built-in presets
+|   |-- FactoryPresets.h / .cpp     129 built-in presets
 |   +-- PresetManager.h / .cpp      Load, save, navigate, notify
 |-- ui/
 |   |-- components/

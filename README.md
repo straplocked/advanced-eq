@@ -46,7 +46,8 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Band solo** monitor mode for isolating individual band contributions
 - **MIDI Learn** -- map any CC to any parameter with learn mode
 - **Track clashes** -- the Clashes button lists where this track and others with an Advanced plugin (EQ, Multiband, Compressor or Limiter) mask each other, marks it in red on the graph, and offers a cut on either track or a sidechain ducking band. Each track can be given a priority. Works while the song plays; it never changes the sound by itself
-- **57 factory presets** across Instruments, Bus, and Mastering categories, plus user preset save/load
+- **129 factory presets** for vocals, talk and comedy, drums, guitars, bass, synths, jams, buses and mastering, each with a hint
+- **Your own presets:** save, rename, export one or all to a single file, import by drag and drop
 
 ### UI
 - **Interactive curve** -- click to create bands, drag to adjust, scroll to change Q, plus large-screen-EQ style modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag to lock an axis, Shift for fine moves, Cmd/Alt + wheel for gain and dynamic range, multi-select, typed values on double-click, arrow-key nudges. Press `?` on the graph for the full list
@@ -232,8 +233,8 @@ advanced-eq/
 │   │   └── BandParameterAttachment  # Lock-free parameter bridge
 │   ├── presets/                 # Preset system
 │   │   ├── PresetManager        # Load/save/navigate presets
-│   │   ├── FactoryPresets       # 57 built-in presets
-│   │   └── PresetData           # Preset data structures
+│   │   ├── FactoryPresets       # 129 built-in presets
+│   │   └── StateMigration       # Older sessions and presets
 │   ├── link/EqLink              # Shows and edits the EQs of other tracks
 │   ├── midi/                    # MIDI integration
 │   │   └── MidiLearnManager     # CC-to-parameter mapping with learn mode

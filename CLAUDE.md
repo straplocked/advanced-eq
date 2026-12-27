@@ -69,9 +69,8 @@ source/
 │   ├── BandEditor           # Edits whole bands: add, split, copy, clipboard
 │   └── BandParameterAttachment  # Atomic pointer bridge (lock-free reads)
 ├── presets/                 # Preset management
-│   ├── PresetManager        # Load/save/navigate with listener pattern
-│   ├── FactoryPresets       # 57 hardcoded presets
-│   ├── PresetData           # Serialization structures
+│   ├── PresetManager        # What presets leave alone; the rest is pfs::PresetLibrary
+│   ├── FactoryPresets       # 129 presets with category and hint
 │   ├── StateMigration       # Older sessions and presets
 │   └── PresetMetadata       # Category/metadata types
 ├── link/EqLink              # Shows and edits the EQs of other tracks (shared memory)
@@ -143,7 +142,7 @@ spectral, state, A/B, solo). Arguments pick tests by name: `AdvancedEQTests slop
 
 **New per-band parameter**: Add ID in `ParameterIDs.h` and `BandEditor::allSuffixes()` (then change `EqLink::kNumValues` and the block name) → range/default in `Constants.h` → APVTS layout in `ParameterLayout.cpp` (×24 bands) → atomic pointer in `BandParameterAttachment.h` → use in `EqBand`/`ProcessingChain`
 
-**New factory preset**: Add to the appropriate getter in `FactoryPresets.cpp`
+**New factory preset**: Add at the end of the list in `FactoryPresets.cpp` (MIDI program changes use the position)
 
 ## CI/CD
 

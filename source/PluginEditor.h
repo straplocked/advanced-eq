@@ -21,6 +21,7 @@
 
 class AdvancedEQEditor : public juce::AudioProcessorEditor,
                          public juce::KeyListener,
+                         public pfs::PresetDropTarget,
                          private juce::Timer
 {
 public:

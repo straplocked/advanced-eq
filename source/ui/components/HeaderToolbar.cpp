@@ -17,8 +17,6 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     : processor (p),
       presetManager (p.getPresetManager())
 {
-    presetManager.addListener (this);
-
     auto& apvts = processor.getAPVTS();
 
     // --- Preset controls ---
@@ -40,10 +38,10 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     saveButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     saveButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
-    saveButton.onClick = [this] { showSaveDialog(); };
+    saveButton.onClick = [this] { showPresetMenu(); };
     addAndMakeVisible (saveButton);
 
-    updatePresetName();
+    presetActions.onTitleChange ([this] (const juce::String& title) { presetNameButton.setButtonText (title); });
 
     // --- Undo/Redo ---
     undoButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -161,7 +159,6 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
 HeaderToolbar::~HeaderToolbar()
 {
-    presetManager.removeListener (this);
     knobAttachments.clear();
     bypassAttachment.reset();
 }
@@ -261,16 +258,6 @@ void HeaderToolbar::resized()
     presetNameButton.setBounds (presetArea.withHeight (22).withCentre (presetArea.getCentre()));
 }
 
-void HeaderToolbar::presetChanged()
-{
-    updatePresetName();
-}
-
-void HeaderToolbar::updatePresetName()
-{
-    presetNameButton.setButtonText (presetManager.getCurrentPresetName());
-}
-
 void HeaderToolbar::mouseDown (const juce::MouseEvent& e)
 {
     if (! e.mods.isPopupMenu())
@@ -318,52 +305,12 @@ void HeaderToolbar::toggleParameter (const char* id)
     parameter->setValueNotifyingHost (parameter->getValue() >= 0.5f ? 0.0f : 1.0f);
 }
 
-void HeaderToolbar::showSaveDialog()
+void HeaderToolbar::showPresetMenu()
 {
-    auto* nameEditor = new juce::AlertWindow ("Save Preset", "Enter a name and category for your preset:", juce::MessageBoxIconType::NoIcon);
-    nameEditor->addTextEditor ("name", presetManager.getCurrentPresetName(), "Preset name:");
-    nameEditor->addComboBox ("category", {}, "Category:");
-
-    // Populate the category combo box with existing categories + make it editable
-    if (auto* combo = nameEditor->getComboBoxComponent ("category"))
-    {
-        combo->setEditableText (true);
-        auto cats = presetManager.getCategories();
-        int id = 1;
-        for (auto& cat : cats)
-            combo->addItem (cat, id++);
-
-        // Default to "User" if it exists, otherwise first item
-        bool foundUser = false;
-        for (int i = 0; i < combo->getNumItems(); ++i)
-        {
-            if (combo->getItemText (i) == "User")
-            {
-                combo->setSelectedItemIndex (i);
-                foundUser = true;
-                break;
-            }
-        }
-        if (! foundUser && combo->getNumItems() > 0)
-            combo->setSelectedItemIndex (0);
-    }
-
-    nameEditor->addButton ("Save", 1);
-    nameEditor->addButton ("Cancel", 0);
-
-    nameEditor->enterModalState (true, juce::ModalCallbackFunction::create (
-        [this, nameEditor] (int result)
-        {
-            if (result == 1)
-            {
-                auto name = nameEditor->getTextEditorContents ("name");
-                juce::String category = "User";
-                if (auto* combo = nameEditor->getComboBoxComponent ("category"))
-                    category = combo->getText();
-                if (category.isEmpty())
-                    category = "User";
-                presetManager.saveCurrentAsPreset (name, category);
-            }
-            delete nameEditor;
-        }), false);
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());
+    presetActions.addMenuItems (menu);
+    menu.addSeparator();
+    presetActions.addSettingsItems (menu);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (saveButton).withDeletionCheck (*this));
 }

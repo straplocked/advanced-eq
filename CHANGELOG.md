@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- 129 factory presets sorted by what you put them on: vocals, talk and comedy, drums, guitars, bass, keys and synths, jams, buses, mastering. Each has a hint that says what to adjust first
+- User presets: save, overwrite and rename with your own categories; export one, all or the current settings to a single file; import by dragging files or folders onto the plugin
+- The preset name shows when a setting has changed since loading, and is kept with the session
 - Track clashes: a panel and red marks on the graph show where this track and others with an Advanced plugin mask each other. One click adds a cut on this track or on the other one, or a ducking band keyed from the sidechain. Tracks can be lead, support, background or ignored
 - EQ graph mouse/keyboard modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag axis lock, Shift fine adjust, wheel for Q (slope on cut filters), Cmd/Ctrl + wheel for gain, Alt/Opt + wheel for dynamic range, Cmd+Alt + wheel for reverse-linked gain/range, Cmd+Alt-click next shape, Alt+Shift-click next slope
 - Multi-band selection: Cmd/Ctrl-click, Shift-click range, rubber-band box, Cmd/Ctrl+A; drags, wheel and arrow keys act on the whole selection
