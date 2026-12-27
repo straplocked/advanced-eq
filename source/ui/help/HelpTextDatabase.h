@@ -18,7 +18,7 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "header.prevPreset",   "Previous Preset \xe2\x80\x94 cycles backward through the preset list." },
         { "header.nextPreset",   "Next Preset \xe2\x80\x94 cycles forward through the preset list." },
         { "header.presetName",   "Current Preset \xe2\x80\x94 click to browse and select factory or user presets." },
-        { "header.savePreset",   "Save Preset \xe2\x80\x94 saves the current EQ settings as a user preset." },
+        { "header.savePreset",   "Presets \xe2\x80\x94 save, rename, import and export presets, copy and paste settings, or choose what new instances start with. You can also drop preset files on the window." },
         { "header.undo",         "Undo \xe2\x80\x94 reverses the last parameter change (Cmd+Z)." },
         { "header.redo",         "Redo \xe2\x80\x94 re-applies the last undone change (Cmd+Shift+Z)." },
         { "header.abToggle",     "A/B Compare \xe2\x80\x94 toggles between two independent EQ states for quick comparison." },

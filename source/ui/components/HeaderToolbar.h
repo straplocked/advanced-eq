@@ -17,8 +17,7 @@
 #include "../../presets/PresetManager.h"
 #include "../LookAndFeel/ColourPalette.h"
 
-class HeaderToolbar : public juce::Component,
-                      public PresetManager::Listener
+class HeaderToolbar : public juce::Component
 {
 public:
     explicit HeaderToolbar (AdvancedEQProcessor& processor);
@@ -28,15 +27,13 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent& e) override;
 
-    // PresetManager::Listener
-    void presetChanged() override;
-
     std::function<void()> onFullscreenClicked;
     std::function<void()> onPresetNameClicked;
 
 private:
     AdvancedEQProcessor& processor;
     PresetManager& presetManager;
+    pfs::PresetActions presetActions { presetManager, *this };
 
     // Preset controls
     juce::TextButton prevButton { juce::String::charToString (0x25C0) };   // ◀
@@ -68,8 +65,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> autoGainAttachment, panModeAttachment;   // for the knob names
     void toggleParameter (const char* id);
 
-    void showSaveDialog();
-    void updatePresetName();
+    void showPresetMenu();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HeaderToolbar)
 };

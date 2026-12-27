@@ -84,6 +84,11 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     {
         presetBrowser.setVisible (! presetBrowser.isVisible());
     };
+    onPresetFiles = [this] (const juce::StringArray& files)
+    {
+        presetBrowser.setVisible (true);
+        presetBrowser.importFiles (files);
+    };
 
     // Fullscreen toggle
     headerToolbar.onFullscreenClicked = [this]

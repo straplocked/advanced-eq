@@ -48,6 +48,17 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawPanMode     = apvts.getRawParameterValue (ParamIDs::kPanMode);
     rawBypass      = apvts.getRawParameterValue (ParamIDs::kPluginBypass);
 
+    presetManager.applyUserDefault();       // before anything can be undone
+    presetManager.setUndoableChangeHandler ([this] (const std::function<void()>& change)
+    {
+        // copyState() hands pending changes to the undo manager
+        apvts.copyState();
+        undoManager.beginNewTransaction();
+        change();
+        apvts.copyState();
+        undoManager.beginNewTransaction();
+    });
+
     trackLink.setCutHandler ([this] (const pfs::link::CutRequest& cut) { addCut (cut); });
     trackLink.setChangeHandler ([this] { sessionStateChanged(); });
     eqPublisher = std::make_unique<EqLink::Publisher> (trackLink.getId(), bandEditor, apvts, undoManager,
@@ -520,6 +531,7 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     StateMigration::stamp (state);
+    presetManager.writeSelection (state);
 
     // Append MIDI mappings to the state tree
     state.appendChild (midiLearnManager.getState(), nullptr);
@@ -592,6 +604,7 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
 
         StateMigration::upgrade (newState);
         apvts.replaceState (newState);
+        presetManager.readSelection (newState);
     }
 }
 

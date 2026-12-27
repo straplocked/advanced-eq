@@ -8,6 +8,7 @@
 
 #define PFS_TEST_IMPLEMENTATION 1
 #include <pfs_test/pfs_test.h>
+#include <pfs_test/Presets.h>
 #include "PluginProcessor.h"
 #include "parameters/ParameterIDs.h"
 
@@ -136,3 +137,4 @@ namespace
 }
 
 static pfs::test::ConformanceTests conformanceTests (makeConfig());
+static pfs::test::PresetTests<AdvancedEQProcessor> presetTests ("AdvancedEQ", "output_width");
