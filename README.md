@@ -52,7 +52,7 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Interactive curve** -- click to create bands, drag to adjust, scroll to change Q, plus large-screen-EQ style modifiers: Cmd/Ctrl-drag for Q, Alt/Opt-drag to lock an axis, Shift for fine moves, Cmd/Alt + wheel for gain and dynamic range, multi-select, typed values on double-click, arrow-key nudges. Press `?` on the graph for the full list
 - **Piano overlay** with note markers along the frequency axis
 - **Output level meter** with peak and RMS display
-- **Window size presets:** Mini, Small, Medium, Large, XL
+- **View menu:** window sizes from Mini to the whole screen (F11), and text and controls up to twice as big
 - **Analog mode** with proportional Q, soft saturation, channel crosstalk, and noise floor
 - **Studio rack gear visual design** with dark theme
 

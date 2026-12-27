@@ -27,7 +27,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent& e) override;
 
-    std::function<void()> onFullscreenClicked;
+    std::function<void (juce::Component&)> onViewClicked;
     std::function<void()> onPresetNameClicked;
 
 private:
@@ -48,7 +48,7 @@ private:
     juce::TextButton copyABButton { "A>B" };
 
     // Right-side controls
-    juce::TextButton fullscreenButton { juce::String::charToString (0x2922) }; // ⤢
+    juce::TextButton viewButton { juce::String::charToString (0x2922) }; // ⤢
     juce::Slider outputGainSlider;
     juce::Slider outputWidthSlider;
     juce::Slider outputPanSlider;

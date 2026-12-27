@@ -124,4 +124,7 @@ DYN_X=434 DYN_Y=288
 xdotool mousemove $DYN_X $DYN_Y click 1; park
 shot overnight-eq-dynamic-band 3
 
+# On a display and with a setting of its own
+libs/pfs-core/tools/capture_text_size.sh "$host" "$work/base.scene" "$out/text-size.png" $W $H 773 18
+
 echo "done"

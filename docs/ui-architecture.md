@@ -17,7 +17,7 @@ AdvancedEQEditor (1000x600 default, resizable 750-1920 x 450-1080)
 |   |-- presetNameButton (displays current preset name, opens menu)
 |   |-- nextButton ">" (preset navigation)
 |   |-- saveButton "Save" (save current state as user preset)
-|   |-- fullscreenButton "FS"
+|   |-- viewButton (window sizes, text size)
 |   |-- outputGainSlider (rotary, SliderAttachment -> output_gain)
 |   +-- outputWidthSlider (rotary, SliderAttachment -> output_width)
 |
@@ -60,12 +60,12 @@ AdvancedEQEditor (1000x600 default, resizable 750-1920 x 450-1080)
 
 ## Layout
 
-The editor uses a simple three-row layout managed in `AdvancedEQEditor::resized()`:
+The editor uses a simple three-row layout managed in `AdvancedEQEditor::layoutContent()`:
 
 ```cpp
-auto bounds = getLocalBounds();
+auto bounds = content.getLocalBounds();
 headerToolbar.setBounds (bounds.removeFromTop (36));       // 36px header
-controlStrip.setBounds (bounds.removeFromBottom (90));     // 90px bottom strip
+controlStrip.setBounds (bounds.removeFromBottom (120));    // 120px bottom strip
 curveDisplay.setBounds (bounds);                           // Remaining space for EQ curves
 ```
 
@@ -73,10 +73,26 @@ curveDisplay.setBounds (bounds);                           // Remaining space fo
 
 | Property | Value |
 |----------|-------|
-| Default size | 1000 x 600 px |
-| Minimum size | 750 x 450 px |
-| Maximum size | 1920 x 1080 px |
+| Default size | 1100 x 660 px |
+| Minimum size | 825 x 495 px |
+| Maximum size | 3840 x 2160 px |
 | Resizable | Yes (both corners) |
+
+All at 100 %. The editor is a `pfs::ScaledEditor`: everything is laid out at 100 % in `content`, which is then drawn larger.
+
+### Window and text size
+
+The button with the four corners, right of the presets, opens the sizes of the window (Mini, Small, Medium, Large, Extra large, Fill the screen) and **Text and controls**,
+which draws everything bigger, from 100 to 200 %, in the same layout.
+
+- The window size is saved with the session. The text size is one setting for all Advanced plugins
+  on this computer; windows that are already open follow when they are opened again.
+- A size that would not fit on the screen is greyed out. On a smaller screen the window opens with
+  the largest one that fits, and the setting stays.
+
+![The View menu, and the window with bigger text and controls](images/text-size.png)
+
+F11 fills the screen and goes back.
 
 ## Interaction Model (EqCurveDisplay)
 

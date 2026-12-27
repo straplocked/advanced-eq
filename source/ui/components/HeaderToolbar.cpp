@@ -78,15 +78,15 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
 
     // --- Right-side controls ---
 
-    // Fullscreen button
-    fullscreenButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    fullscreenButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
-    fullscreenButton.onClick = [this]
+    // Window size, text size
+    viewButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    viewButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
+    viewButton.onClick = [this]
     {
-        if (onFullscreenClicked)
-            onFullscreenClicked();
+        if (onViewClicked)
+            onViewClicked (viewButton);
     };
-    addAndMakeVisible (fullscreenButton);
+    addAndMakeVisible (viewButton);
 
     // Output knobs. Their values show while they move.
     struct Knob { juce::Slider& slider; juce::Label& label; const char* id; const char* name; double neutral; std::function<juce::String (double)> text; };
@@ -148,7 +148,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     redoButton.setComponentID ("header.redo");
     abToggleButton.setComponentID ("header.abToggle");
     copyABButton.setComponentID ("header.copyAB");
-    fullscreenButton.setComponentID ("header.fullscreen");
+    viewButton.setComponentID ("header.view");
     outputGainSlider.setComponentID ("header.outputGain");
     outputWidthSlider.setComponentID ("header.outputWidth");
     outputPanSlider.setComponentID ("header.outputPan");
@@ -213,7 +213,7 @@ void HeaderToolbar::resized()
 
     bounds.removeFromLeft (8);
 
-    // --- Right side: output knobs, fullscreen ---
+    // --- Right side: output knobs, view ---
     // Knob names sit to the left of each knob: the header is too short for a
     // label underneath (it used to get a 2 px tall box and was invisible).
     const std::tuple<juce::Slider&, juce::Label&, int> knobs[] = {
@@ -231,8 +231,8 @@ void HeaderToolbar::resized()
 
     bounds.removeFromRight (4);
 
-    auto fsArea = bounds.removeFromRight (22);
-    fullscreenButton.setBounds (fsArea.withHeight (22).withCentre (fsArea.getCentre()));
+    auto viewArea = bounds.removeFromRight (22);
+    viewButton.setBounds (viewArea.withHeight (22).withCentre (viewArea.getCentre()));
 
     bounds.removeFromRight (8);
 
