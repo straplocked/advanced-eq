@@ -13,13 +13,13 @@ namespace
 }
 
 EQMatchPanel::EQMatchPanel (AdvancedEQProcessor& p, pfs::ClashMonitor& m)
-    : processor (p), match (p.getEqMatch()), monitor (m)
+    : match (p.getEqMatch()), monitor (m)
 {
-    const auto setUp = [this] (juce::TextButton& button, const char* id, std::function<void()> onClick)
+    const auto setUp = [this] (juce::TextButton& button, const char* id, std::function<void()> action)
     {
         button.setComponentID (id);
         button.setColour (juce::TextButton::buttonOnColourId, ColourPalette::compositeCurve().withAlpha (0.3f));
-        button.onClick = [this, onClick = std::move (onClick)] { onClick(); refresh(); };
+        button.onClick = [this, act = std::move (action)] { act(); refresh(); };
         addAndMakeVisible (button);
     };
     setUp (listenButton,  "match.listen",  [this] { match.setListening (! match.isListening()); });

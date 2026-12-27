@@ -43,7 +43,6 @@ private:
     juce::String describe (const SpectrumAverager& average, bool active) const;
     juce::String getHint() const;
 
-    AdvancedEQProcessor& processor;
     EqMatch& match;
     pfs::ClashMonitor& monitor;
 
