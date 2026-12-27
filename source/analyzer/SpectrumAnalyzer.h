@@ -116,6 +116,8 @@ private:
     // 0 dBFS aligns with the EQ curve's 0 dB gain line (center of display).
     float spectrumDBtoY (float dB, float height) const;
 
+    static constexpr float kLowestPeakDb = -88.0f;
+
     float smoothingCoeff = Constants::kDefaultAnalyzerSmoothing;
     float tiltSlope = 0.0f; // dB/octave
 

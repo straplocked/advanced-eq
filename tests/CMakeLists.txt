@@ -17,6 +17,7 @@ add_executable(AdvancedEQTests
     TrackLinkTests.cpp
     BandFeatureTests.cpp
     EqLinkTests.cpp
+    EqMatchTests.cpp
 )
 
 target_compile_features(AdvancedEQTests PRIVATE cxx_std_20)

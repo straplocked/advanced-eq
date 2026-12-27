@@ -41,7 +41,7 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
       curveDisplay (p, clashMonitor),
       controlStrip (p),
       levelMeter (p),
-      matchPanel (p),
+      matchPanel (p, clashMonitor),
       presetBrowser (p.getPresetManager()),
       clashPanel (p.getTrackLink(), clashMonitor, ColourPalette::clashColours()),
       allEqsPanel (p, clashMonitor),
@@ -70,8 +70,9 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     // Wire match button (bottom control strip)
     controlStrip.onMatchClicked = [this]
     {
-        matchPanel.setVisible (! matchPanel.isVisible());
+        showMatchPanel (! matchPanel.isVisible());
     };
+    matchPanel.onClose = [this] { showMatchPanel (false); };
 
     // Sketch mode toggle (bottom control strip)
     controlStrip.onSketchToggled = [this] (bool active)
@@ -237,13 +238,9 @@ void AdvancedEQEditor::resized()
     curveDisplay.setBounds (bounds);
     allEqsPanel.setBounds (bounds);
 
-    // Match panel overlay (centered on curve display)
-    auto curveBounds = curveDisplay.getBounds();
-    int panelW = 300;
-    int panelH = 140;
-    matchPanel.setBounds (curveBounds.getCentreX() - panelW / 2,
-                          curveBounds.getCentreY() - panelH / 2,
-                          panelW, panelH);
+    // Match panel: low on the graph, where it hides little of the curve
+    matchPanel.setBounds (curveDisplay.getBounds().withTrimmedBottom (26).removeFromBottom (EQMatchPanel::kHeight)
+                              .withSizeKeepingCentre (EQMatchPanel::kWidth, EQMatchPanel::kHeight));
 
     // Preset browser panel (right overlay on curve display)
     auto curveBoundsForBrowser = curveDisplay.getBounds();
@@ -271,8 +268,18 @@ void AdvancedEQEditor::showClashPanel (bool show)
     resized();
 }
 
+void AdvancedEQEditor::showMatchPanel (bool show)
+{
+    if (show)
+        showAllEqs (false);     // the match is drawn on the graph
+    matchPanel.setVisible (show);
+    controlStrip.setMatchPanelOpen (show);
+}
+
 void AdvancedEQEditor::showAllEqs (bool show)
 {
+    if (show)
+        showMatchPanel (false);
     processorRef.overview.open = show;
     allEqsPanel.setVisible (show);
     curveDisplay.setVisible (! show);

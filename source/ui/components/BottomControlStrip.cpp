@@ -248,6 +248,8 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     addAndMakeVisible (analyzerButton);
     analyzerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         apvts, ParamIDs::kAnalyzerOn, analyzerButton);
+    analyzerMenuButton.onClick = [this] { showAnalyzerMenu(); };
+    addAndMakeVisible (analyzerMenuButton);
 
     // Freeze toggle
     freezeButton.setClickingTogglesState (true);
@@ -262,6 +264,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     // Match button
     matchButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     matchButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
+    matchButton.setColour (juce::TextButton::buttonOnColourId, ColourPalette::compositeCurve().withAlpha (0.3f));
     matchButton.onClick = [this]
     {
         if (onMatchClicked)
@@ -340,6 +343,7 @@ BottomControlStrip::BottomControlStrip (AdvancedEQProcessor& p)
     phaseInvertButton.setComponentID ("bottom.phaseInvert");
     characterSelector.setComponentID ("bottom.character");
     analyzerButton.setComponentID ("bottom.analyzer");
+    analyzerMenuButton.setComponentID ("bottom.analyzerMenu");
     freezeButton.setComponentID ("bottom.freeze");
     matchButton.setComponentID ("bottom.match");
     clashButton.setComponentID ("bottom.clashes");
@@ -679,6 +683,58 @@ void BottomControlStrip::paint (juce::Graphics& g)
     }
 }
 
+void BottomControlStrip::showAnalyzerMenu()
+{
+    auto& view = processor.getAnalyzerView();
+    auto& apvts = processor.getAPVTS();
+    juce::PopupMenu menu, range, resolution, speed, tilt;
+    for (auto* m : { &menu, &range, &resolution, &speed, &tilt })
+        m->setLookAndFeel (&getLookAndFeel());
+
+    // Each choice is saved with the session, so the host has to know
+    const auto choose = [this] (auto& setting, auto value)
+    {
+        return [this, &setting, value] { setting = value; processor.sessionStateChanged(); };
+    };
+    const auto setParameter = [&apvts] (const char* id, float value)
+    {
+        return [param = apvts.getParameter (id), value]
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 (value));
+            param->endChangeGesture();
+        };
+    };
+
+    menu.addItem ("Before the EQ", true, view.showPre, choose (view.showPre, ! view.showPre));
+    menu.addItem ("After the EQ", true, view.showPost, choose (view.showPost, ! view.showPost));
+    menu.addItem ("External sidechain", true, view.showSidechain, choose (view.showSidechain, ! view.showSidechain));
+    menu.addSeparator();
+
+    for (int dB : { 60, 90, 120 })
+        range.addItem (juce::String (dB) + " dB", true, view.range == dB, choose (view.range, dB));
+    menu.addSubMenu ("Range", range);
+
+    const int currentResolution = (int) apvts.getRawParameterValue (ParamIDs::kAnalyzerRes)->load();
+    const char* const resolutions[] = { "Low (fast)", "Medium", "High", "Maximum (slow)" };
+    for (int i = 0; i < 4; ++i)
+        resolution.addItem (resolutions[i], true, currentResolution == i, setParameter (ParamIDs::kAnalyzerRes, (float) i));
+    menu.addSubMenu ("Resolution", resolution);
+
+    const float currentSpeed = apvts.getRawParameterValue (ParamIDs::kAnalyzerSpd)->load();
+    const std::pair<const char*, float> speeds[] = { { "Very slow", 0.93f }, { "Slow", 0.85f }, { "Medium", Constants::kDefaultAnalyzerSmoothing },
+                                                     { "Fast", 0.5f }, { "Very fast", 0.2f } };
+    for (const auto& [name, value] : speeds)
+        speed.addItem (name, true, std::abs (currentSpeed - value) < 0.006f, setParameter (ParamIDs::kAnalyzerSpd, value));
+    menu.addSubMenu ("Speed", speed);
+
+    for (float dB : { 0.0f, 1.5f, 3.0f, 4.5f, 6.0f })
+        tilt.addItem (pfs::ValueText::fixed (dB, 1) + " dB/oct", true, std::abs (view.tilt - dB) < 0.01f, choose (view.tilt, dB));
+    menu.addSubMenu ("Tilt", tilt);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (analyzerMenuButton).withDeletionCheck (*this));
+}
+
 void BottomControlStrip::resized()
 {
     auto bounds = getLocalBounds().reduced (8, 2);
@@ -690,7 +746,7 @@ void BottomControlStrip::resized()
     // Centre the toolbar controls within the full-width row
     int totalToolW = 100 + 2 + 70 + 2 + 85 + 2 + 26  // selectors + phase
                    + 12                                   // gap
-                   + 56 + 2 + 26 + 2 + 52 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
+                   + 56 + 18 + 2 + 26 + 2 + 52 + 2 + 56 + 2 + 38 + 2 + 26 + 2 + 48 + 2 + 36; // buttons + MIDI Map
     auto tb = toolbarRow.withSizeKeepingCentre (juce::jmin (totalToolW, toolbarRow.getWidth()),
                                                  toolbarRow.getHeight());
 
@@ -713,6 +769,8 @@ void BottomControlStrip::resized()
     // Right group: buttons
     auto analyzerArea = tb.removeFromLeft (56);
     analyzerButton.setBounds (analyzerArea.withHeight (22).withCentre (analyzerArea.getCentre()));
+    auto analyzerMenuArea = tb.removeFromLeft (18);
+    analyzerMenuButton.setBounds (analyzerMenuArea.withHeight (22).withCentre (analyzerMenuArea.getCentre()));
     tb.removeFromLeft (2);
     auto freezeArea = tb.removeFromLeft (26);
     freezeButton.setBounds (freezeArea.withHeight (22).withCentre (freezeArea.getCentre()));

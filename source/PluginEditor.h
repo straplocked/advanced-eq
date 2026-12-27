@@ -61,6 +61,7 @@ private:
     void toggleFullScreen();
     void showClashPanel (bool show);
     void showAllEqs (bool show);
+    void showMatchPanel (bool show);
 
     // GPU-accelerated rendering, with a software fallback.
     //

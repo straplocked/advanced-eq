@@ -176,7 +176,7 @@ float SpectrumAnalyzer::findNearestPeak (float targetFreq, float maxOctaves) con
         if (i < numPoints - 1 && smoothedMagnitudes[(size_t) (i + 1)] > mag)
             isLocalMax = false;
 
-        if (isLocalMax && mag > bestMag && mag > Constants::kAnalyzerMinDB + 12.0f) // Must be above noise floor
+        if (isLocalMax && mag > bestMag && mag > kLowestPeakDb) // Must be above noise floor
         {
             bestMag = mag;
             bestIdx = i;

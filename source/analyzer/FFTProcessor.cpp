@@ -41,12 +41,6 @@ void FFTProcessor::prepare (double sampleRate, int /*maxBlockSize*/)
 
     // Magnitude buffer sized for max bins (8192/2 + 1 = 4097)
     magnitudeBuffer.resize ((size_t) (kMaxFFTSizeInternal / 2 + 1));
-
-    // Capture buffers
-    captureAccumulator.assign ((size_t) (kMaxFFTSizeInternal / 2 + 1), 0.0f);
-    averageSpectrum.assign ((size_t) (kMaxFFTSizeInternal / 2 + 1), Constants::kAnalyzerMinDB);
-    capturing = false;
-    captureFrameCount = 0;
 }
 
 void FFTProcessor::reset()
@@ -67,26 +61,6 @@ void FFTProcessor::setResolution (int resolutionIndex)
     {
         activeResolution.store (newRes, std::memory_order_relaxed);
         ringWritePos = 0; // Reset ring buffer position for clean start
-    }
-}
-
-void FFTProcessor::startCapture()
-{
-    std::fill (captureAccumulator.begin(), captureAccumulator.end(), 0.0f);
-    captureFrameCount = 0;
-    capturing = true;
-}
-
-void FFTProcessor::stopCapture()
-{
-    capturing = false;
-
-    if (captureFrameCount > 0)
-    {
-        int numBins = getNumBins();
-        float invCount = 1.0f / (float) captureFrameCount;
-        for (int i = 0; i < numBins; ++i)
-            averageSpectrum[(size_t) i] = captureAccumulator[(size_t) i] * invCount;
     }
 }
 
@@ -170,12 +144,4 @@ void FFTProcessor::performFFT()
         dest[bin] = Constants::kAnalyzerMinDB;
 
     magnitudeBuffer.finishWrite();
-
-    // Accumulate for spectrum capture
-    if (capturing)
-    {
-        for (int bin = 0; bin < numBins; ++bin)
-            captureAccumulator[(size_t) bin] += dest[bin];
-        ++captureFrameCount;
-    }
 }

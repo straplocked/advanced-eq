@@ -31,7 +31,7 @@
  * - **Panel gradients:** panelTop, panelBottom
  * - **Bevels & edges:** bevelLight, bevelDark, screenShadow, screenHighlight
  * - **Knob metallic:** knobEdge, knobShadow, knobIndicator
- * - **Spectrum:** spectrumPre, spectrumPost
+ * - **Spectrum:** spectrumPre, spectrumPost, spectrumSidechain
  * - **Analog accent:** analogAccent
  */
 namespace ColourPalette
@@ -163,6 +163,8 @@ namespace ColourPalette
     inline juce::Colour spectrumPre()      { return juce::Colour (0x30667766); }
     /** @brief Post-EQ spectrum fill color. */
     inline juce::Colour spectrumPost()     { return juce::Colour (0x507aff3a); }
+    /** @brief External sidechain spectrum color. */
+    inline juce::Colour spectrumSidechain() { return juce::Colour (0xffffa040); }
     /** @} */
 
     //----------------------------------------------------------------------

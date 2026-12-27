@@ -81,8 +81,8 @@ namespace Constants
     constexpr int kFFTSize = 1 << kFFTOrder;         // 4096
     /** @brief Maximum supported FFT size. */
     constexpr int kMaxFFTSize = 8192;
-    /** @brief Minimum dB value displayed in the spectrum analyzer. */
-    constexpr float kAnalyzerMinDB = -100.0f;
+    /** @brief Anything below this counts as silence in the spectra (the display may end higher). */
+    constexpr float kAnalyzerMinDB = -120.0f;
     /** @brief Maximum dB value displayed in the spectrum analyzer. */
     constexpr float kAnalyzerMaxDB = 6.0f;
     /** @brief Default spectrum analyzer smoothing factor (0.0 = none, 1.0 = full). */
