@@ -121,7 +121,7 @@ Several parameters use JUCE's `NormalisableRange` skew factor for logarithmic sc
 | `oversample` | `AudioParameterChoice` | 0-2 | 0 | -- | 1x / 2x / 4x oversampling, Zero Latency mode only |
 | `auto_gain` | `AudioParameterBool` | 0/1 | false | -- | Auto gain compensation |
 | `analyzer_on` | `AudioParameterBool` | 0/1 | true | -- | Enable spectrum analyzer |
-| `analyzer_pre` | `AudioParameterBool` | 0/1 | false | -- | Show pre-EQ spectrum |
+| `analyzer_pre` | `AudioParameterBool` | 0/1 | false | -- | Not used. The analyzer menu keeps its choice in `AnalyzerView` |
 | `analyzer_res` | `AudioParameterChoice` | 0-3 | 2 (High) | -- | Analyzer resolution: Low/Normal/High/Max |
 | `analyzer_speed` | `AudioParameterFloat` | 0-1 | 0.7 | -- | Analyzer smoothing coefficient |
 | `analog_mode` | `AudioParameterChoice` | 0-3 | 0 (Clean) | -- | Character mode: Clean / Smooth / Vintage / Aggressive |

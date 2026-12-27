@@ -27,14 +27,13 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Threshold and range controls** for compression (negative range) and expansion (positive range)
 
 ### Analysis & Matching
-- **Real-time spectrum analyzer** with pre/post EQ views, freeze mode, and configurable resolution (1024/2048/4096/8192)
-- **Spectrum tilt compensation** for pink noise reference display
-- **EQ Match:** capture reference and current spectra, auto-fit Bell bands to match the difference
+- **Real-time spectrum analyzer** before and after the EQ, with the external sidechain as a third spectrum, and freeze. The arrow next to Analyzer sets range (60/90/120 dB), resolution (1024 to 8192), speed and tilt (0 to 6 dB/oct); the session keeps them, presets leave them alone
+- **EQ Match:** makes a track sound like a reference: an audio file, another track, the sidechain, another part of the same track or a saved reference. A white line shows the difference while it listens, loudness does not matter, and a slider goes from a broad match with few bands to a detailed one
 - **Spectrum Grab:** click near analyzer peaks to snap new bands to spectral content
 
 ### Routing & Surround
 - **Per-band stereo placement:** Stereo, Left, Right, Mid, Side
-- **Surround support:** mono, stereo, 5.1, 7.1, and 7.1.4 (Atmos) bus layouts
+- **Surround support:** mono, stereo, 5.1, 7.1, 7.1.4 and 9.1.6 (Atmos) bus layouts
 - **Phase inversion** toggle
 
 ### Workflow
@@ -73,6 +72,8 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | Track clashes: four tracks play, the purple line is the loudest of the others, red is where they mask each other (`tools/capture_clashes.sh`). | All EQs: moving a band of the vocal's EQ from the guitar's window (`tools/capture_features.sh`). |
 | ![Spectral band](docs/images/eq-spectral.gif) | ![Zoom](docs/images/eq-zoom.gif) |
 | A spectral band at 880 Hz turns down a whistling tone and leaves the rest. | Zooming with the frequency scale. |
+| ![EQ Match](docs/images/eq-match.gif) | ![Analyzer menu](docs/images/eq-analyzer-menu.png) |
+| EQ Match: a guitar takes on the tone of the vocal track, then the slider changes the detail ([how it works](docs/eq-match.md), `tools/capture_match.sh`). | The analyzer menu. |
 
 ## Plugin Formats
 
@@ -154,7 +155,7 @@ git submodule update --init --recursive
 ## Architecture
 
 ```
-Audio Input (mono / stereo / 5.1 / 7.1 / 7.1.4)
+Audio Input (mono / stereo / 5.1 / 7.1 / 7.1.4 / 9.1.6)
     |
     v
 [MIDI Learn] ---------> CC-to-parameter mapping
@@ -219,10 +220,13 @@ advanced-eq/
 │   │   ├── SpectralEngine       # STFT stage for spectral bands
 │   │   ├── EnvelopeFollower     # Ballistic peak/RMS envelope detector
 │   │   ├── DynamicProcessor     # Bidirectional dynamic gain computation
-│   │   ├── EQMatcher            # Spectrum matching algorithm
 │   │   ├── FilterTypes          # Enums and slope utilities
 │   │   ├── BiquadCoefficients   # Biquad coefficient math
 │   │   └── MidSideProcessor     # Mid/Side encode/decode
+│   ├── match/                   # EQ Match
+│   │   ├── EqMatch              # The session: sources, averages, the bands of a match
+│   │   ├── EQMatcher            # Fits bells and shelves to a difference
+│   │   └── SpectrumAverager     # Average spectrum, and the audio tap that feeds it
 │   ├── analyzer/                # Spectrum analysis
 │   │   ├── FFTProcessor         # Multi-resolution windowed FFT + capture
 │   │   ├── SpectrumAnalyzer     # Log-frequency resampling + peak detection

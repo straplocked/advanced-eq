@@ -56,9 +56,21 @@ A header-only template (`Source/analyzer/TripleBuffer.h`) providing lock-free si
 | Parameter | Type | Range | Default | Description |
 |-----------|------|-------|---------|-------------|
 | `analyzer_on` | Bool | on/off | on | Enable/disable analyzer |
-| `analyzer_pre` | Bool | on/off | off | Show pre-EQ (off = post-EQ) |
+| `analyzer_pre` | Bool | on/off | off | Not used, kept for old sessions |
 | `analyzer_speed` | Float | 0.0-1.0 | 0.7 | Smoothing coefficient |
-| `analyzer_res` | Choice | Low/Normal/High/Max | High | Reserved for future FFT size switching |
+| `analyzer_res` | Choice | Low/Normal/High/Max | High | FFT size: 1024, 2048, 4096 or 8192 |
+
+## Analyzer menu
+
+The arrow next to the Analyzer button. Resolution and speed are the parameters
+above. The rest is `AdvancedEQProcessor::AnalyzerView`: which spectra are drawn
+(before the EQ, after it, external sidechain), the range (60, 90 or 120 dB down
+from +6 dB) and the tilt (0 to 6 dB per octave around 1 kHz). It is saved in the
+session as the `AnalyzerView` tree, outside of parameters, presets, A/B and undo.
+The sidechain FFT only runs while it is shown and a window is open. The spectra
+of other tracks are tilted along.
+
+![The analyzer menu](images/eq-analyzer-menu.png)
 
 ## Display
 

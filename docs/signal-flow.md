@@ -67,7 +67,7 @@ When the analyzer is enabled, the current buffer is pushed into the pre-EQ `FFTP
    - `performFrequencyOnlyForwardTransform()` returns magnitude values
    - Normalize: divide by FFT size, multiply by 2 for single-sided spectrum (except DC and Nyquist bins)
    - Convert to dB: `20 * log10(max(magnitude, 1e-10))`
-   - Clamp to analyzer floor: `max(dB, -100.0)`
+   - Clamp to analyzer floor: `max(dB, -120.0)`
    - Write 2049 magnitude bins to `TripleBuffer` write buffer
    - Call `finishWrite()` (release fence) to publish data
 4. **50% overlap**: After FFT, the second half of the ring buffer is shifted to the first half, and the write position resets to `hopSize` (2048). This provides 50% overlap between consecutive FFT frames.

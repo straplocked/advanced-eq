@@ -195,7 +195,7 @@ All magic numbers are centralized in `source/utils/Constants.h`:
 | `kDefaultQ` | 1.0 | Default Q factor |
 | `kFFTOrder` | 12 | FFT order (2^12 = 4096 points) |
 | `kFFTSize` | 4096 | FFT frame size |
-| `kAnalyzerMinDB` | -100.0 dB | Spectrum display floor |
+| `kAnalyzerMinDB` | -120.0 dB | What counts as silence in the spectra |
 | `kAnalyzerMaxDB` | +6.0 dB | Spectrum display ceiling |
 | `kDefaultAnalyzerSmoothing` | 0.7 | Default spectrum decay coefficient |
 | `kUITimerHz` | 30 | UI refresh rate in Hz |

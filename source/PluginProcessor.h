@@ -20,6 +20,7 @@
 #include "parameters/BandParameterAttachment.h"
 #include "presets/PresetManager.h"
 #include "midi/MidiLearnManager.h"
+#include "match/EqMatch.h"
 #include "utils/Constants.h"
 
 class AdvancedEQProcessor : public juce::AudioProcessor,
@@ -64,6 +65,8 @@ public:
 
     FFTProcessor& getFFTProcessorPre()  { return fftProcessorPre; }
     FFTProcessor& getFFTProcessorPost() { return fftProcessorPost; }
+    FFTProcessor& getFFTProcessorSidechain() { return fftProcessorSidechain; }
+    EqMatch& getEqMatch()               { return eqMatch; }
     PresetManager& getPresetManager()   { return presetManager; }
     BandEditor& getBandEditor()         { return bandEditor; }
     juce::UndoManager& getUndoManager() { return undoManager; }
@@ -104,6 +107,16 @@ public:
         std::set<uint64_t> pinned;
     };
     OverviewSettings overview;
+
+    /** How the analyzer looks. Saved with the session, but neither automatable
+        nor part of presets, A/B or undo. Resolution and speed are parameters. */
+    struct AnalyzerView
+    {
+        std::atomic<int> range { 90 };              // dB from top to bottom
+        std::atomic<float> tilt { 0.0f };           // dB per octave around 1 kHz
+        std::atomic<bool> showPre { true }, showPost { true }, showSidechain { false };
+    };
+    AnalyzerView& getAnalyzerView() { return analyzerView; }
 
     // Level metering (Phase 4D)
     float getPeakLevelL() const { return peakLevelL.load (std::memory_order_relaxed); }
@@ -153,6 +166,11 @@ private:
     std::atomic<int> openEditorCount { 0 };
     FFTProcessor fftProcessorPre;
     FFTProcessor fftProcessorPost;
+    FFTProcessor fftProcessorSidechain;
+    AnalyzerView analyzerView;
+    static inline const juce::Identifier kAnalyzerViewId { "AnalyzerView" };
+
+    EqMatch eqMatch { apvts, undoManager, bandEditor };
 
     // Cached raw parameter pointers for global params
     std::atomic<float>* rawOutputGain  = nullptr;

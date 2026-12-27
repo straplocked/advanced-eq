@@ -37,12 +37,6 @@ public:
     double getSampleRate() const { return currentSampleRate; }
     int getCurrentFFTSize() const;
 
-    // Spectrum capture for EQ Match (Phase 6)
-    void startCapture();
-    void stopCapture();
-    bool isCapturing() const { return capturing; }
-    const std::vector<float>& getAverageSpectrum() const { return averageSpectrum; }
-
 private:
     void performFFT();
 
@@ -73,10 +67,4 @@ private:
     pfs::TripleBuffer<float> magnitudeBuffer;
 
     double currentSampleRate = 44100.0;
-
-    // Spectrum capture state (for EQ Match)
-    bool capturing = false;
-    int captureFrameCount = 0;
-    std::vector<float> captureAccumulator;
-    std::vector<float> averageSpectrum;
 };

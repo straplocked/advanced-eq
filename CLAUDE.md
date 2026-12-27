@@ -53,12 +53,15 @@ source/
 │   ├── BiquadCoefficients   # Audio EQ Cookbook coefficients
 │   ├── DynamicProcessor     # Per-band dynamics (header-only)
 │   ├── EnvelopeFollower     # Attack/release envelope (header-only)
-│   ├── EQMatcher            # Spectral matching algorithm (header-only)
 │   ├── LinearPhaseEngine    # Symmetric FIR convolution
 │   ├── NaturalPhaseEngine   # FIR with the analog filters' magnitude and phase
 │   ├── MidSideProcessor     # M/S encode/decode (header-only)
 │   ├── SpectralEngine       # One STFT stage for all spectral bands
 │   └── FilterTypes          # Enums: FilterType, StereoPlacement, ProcessingMode, slope limits
+├── match/                   # EQ Match
+│   ├── EqMatch              # Lives in the processor: sources, averages, bands, undo
+│   ├── EQMatcher            # Fits bells and shelves to a difference
+│   └── SpectrumAverager     # Average spectrum + lock-free AudioTap
 ├── analyzer/                # Spectrum analysis
 │   ├── FFTProcessor         # Ring buffer, FFT, magnitude computation
 │   ├── SpectrumAnalyzer     # Log-frequency resampling, peak detection
@@ -126,7 +129,7 @@ spectral, state, A/B, solo). Arguments pick tests by name: `AdvancedEQTests slop
 - **Spacing inside parens**: `if ( condition )`, `foo( bar, baz )`
 - **File naming**: PascalCase matching class name (`EqBand.h`, `EqBand.cpp`)
 - **Includes**: JUCE via module includes, project headers via relative paths
-- **Header-only**: Used for simple processors (`MidSideProcessor.h`, `DynamicProcessor.h`, `EnvelopeFollower.h`, `EQMatcher.h`)
+- **Header-only**: Used for simple processors (`MidSideProcessor.h`, `DynamicProcessor.h`, `EnvelopeFollower.h`)
 
 ## Key Conventions
 
@@ -161,3 +164,4 @@ Detailed architecture docs live in `docs/`:
 - `phase-5-filter-slopes.md` — Slope cascade implementation
 - `phase-6-spectrum-analyzer.md` — FFT pipeline, TripleBuffer
 - `phase-7-mid-side-stereo.md` — M/S encoding/decoding
+- `eq-match.md` — EQ Match: use, averaging, fitting

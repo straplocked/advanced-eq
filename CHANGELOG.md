@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- EQ Match is new: the reference can be an audio file (also dropped on the panel), another track with an Advanced plugin, the sidechain, another part of the same track or a saved reference. A white line shows the difference while it listens; a slider sets how many bands to use, and all of it is one undo step
+- Analyzer menu: before/after the EQ, external sidechain spectrum, range, resolution, speed and tilt
 - 129 factory presets sorted by what you put them on: vocals, talk and comedy, drums, guitars, bass, keys and synths, jams, buses, mastering. Each has a hint that says what to adjust first
 - User presets: save, overwrite and rename with your own categories; export one, all or the current settings to a single file; import by dragging files or folders onto the plugin
 - The preset name shows when a setting has changed since loading, and is kept with the session
@@ -20,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Band strip knobs: Cmd/Ctrl-click resets to default, Shift-drag for fine adjust
 
 ### Changed
+- The analyzer shows 90 dB from top to bottom (was 106); the menu has 60 and 120 too
+- EQ Match compares tone only. It used to read a difference in loudness as an EQ change, listened for 3 seconds and used bells only
 - Double-clicking a band dot now opens value entry instead of removing the band (remove with Delete/Backspace or the right-click menu)
 - With bands selected, a plain click on empty space deselects instead of adding a band (double-click or Cmd/Ctrl-click to add)
 - Graph drags now send host change gestures, so automation and host undo see one move per drag

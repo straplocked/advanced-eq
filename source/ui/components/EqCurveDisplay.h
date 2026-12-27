@@ -188,6 +188,10 @@ private:
     AdvancedEQProcessor& processor;
     pfs::ClashMonitor& clashMonitor;
     void drawClashes (juce::Graphics& g);
+    void drawSidechainSpectrum (juce::Graphics& g);
+    void drawMatchTarget (juce::Graphics& g);
+    bool isAnalyzerOn() const;
+    void applyAnalyzerView();
 
     // Display range
     enum DisplayRange { dB3 = 0, dB6, dB12, dB30 };
@@ -359,6 +363,7 @@ private:
     // Spectrum analyzers (pre and post EQ)
     SpectrumAnalyzer spectrumAnalyzerPre;
     SpectrumAnalyzer spectrumAnalyzerPost;
+    SpectrumAnalyzer spectrumAnalyzerSidechain;
     bool analyzerFrozen = false;     // Freeze button
     bool spectrumGrabHeld = false;   // mouse held on empty space (hold-to-capture)
     void updateFreezeState();
@@ -366,6 +371,9 @@ private:
     // House-style spectrum visuals (trails, peak hold, hold-to-capture labels)
     pfs::SpectrumVisualiser visualiserPre;
     pfs::SpectrumVisualiser visualiserPost;
+    pfs::SpectrumVisualiser visualiserSidechain;
+    int shownRange = 0;             // what the visualisers are set up for
+    bool shownSidechain = false;
     pfs::SpectrumVisualiser::Style preStyle() const;
     pfs::SpectrumVisualiser::Style postStyle() const;
     float frequencyForDisplayPoint (int index) const;

@@ -19,9 +19,9 @@ EqCurveDisplay::EqCurveDisplay (AdvancedEQProcessor& p, pfs::ClashMonitor& m)
 {
     spectrumAnalyzerPre.prepare (Constants::kCurveResolution);
     spectrumAnalyzerPost.prepare (Constants::kCurveResolution);
+    spectrumAnalyzerSidechain.prepare (Constants::kCurveResolution);
     setView ({});
-    visualiserPre.prepare (Constants::kCurveResolution, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB);
-    visualiserPost.prepare (Constants::kCurveResolution, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB);
+    applyAnalyzerView();
     previewFilter.prepare (44100.0);
 
     // Create GL renderer for hardware-accelerated curve display
@@ -60,6 +60,7 @@ void EqCurveDisplay::setView (GraphGestures::View newView)
             view.fromScreen ((float) i / (float) (Constants::kCurveResolution - 1)));
     spectrumAnalyzerPre.setView (view.start, view.span);
     spectrumAnalyzerPost.setView (view.start, view.span);
+    spectrumAnalyzerSidechain.setView (view.start, view.span);
     repaint();
 }
 
@@ -125,12 +126,50 @@ void EqCurveDisplay::drawRangeButtons (juce::Graphics& g)
     }
 }
 
+/** The external sidechain, only as a line: there are two filled ones already. */
+void EqCurveDisplay::drawSidechainSpectrum (juce::Graphics& g)
+{
+    if (! shownSidechain || ! isAnalyzerOn())
+        return;
+    pfs::SpectrumVisualiser::Style style;
+    style.accent = ColourPalette::spectrumSidechain();
+    style.fill = style.trails = style.peakHold = false;
+    style.strokeAlpha = 0.7f;
+    visualiserSidechain.paint (g, getLocalBounds().toFloat(), style);
+}
+
+/** EQ Match: where the overall curve has to go to sound like the reference. */
+void EqCurveDisplay::drawMatchTarget (juce::Graphics& g)
+{
+    const auto& match = processor.getEqMatch();
+    if (! match.isOpen() || ! match.isReady())
+        return;
+
+    juce::Path line;
+    for (int i = 0; i < Constants::kCurveResolution; ++i)
+    {
+        // The bands that were there before stay, the target comes on top
+        double db = compositeMagnitudes[(size_t) i] + match.getTargetDb ((float) frequencyPoints[(size_t) i]);
+        for (int band : match.getBands())
+            if (processor.getBandAttachment (band).getCurrentParameters().active)
+                db -= bandMagnitudes[(size_t) band][(size_t) i];
+        const juce::Point<float> point ((float) i / (float) (Constants::kCurveResolution - 1) * (float) getWidth(), gainToY ((float) db));
+        if (i == 0)
+            line.startNewSubPath (point);
+        else
+            line.lineTo (point);
+    }
+    g.setColour (juce::Colours::white.withAlpha (0.85f));
+    g.strokePath (line, juce::PathStrokeType (1.6f));
+}
+
 void EqCurveDisplay::drawClashes (juce::Graphics& g)
 {
     const pfs::ClashOverlay::Axes axes {
         getLocalBounds().toFloat(),
         [this] (float hz) { return frequencyToX (hz); },
-        [this] (float db) { return visualiserPost.dbToNormY (db) * (float) getHeight(); }
+        [this] (float db) { return visualiserPost.dbToNormY (db) * (float) getHeight(); },
+        processor.getAnalyzerView().tilt
     };
     const auto colours = ColourPalette::clashColours();
     if (processor.getTrackLink().isShownOnGraph())
@@ -140,26 +179,52 @@ void EqCurveDisplay::drawClashes (juce::Graphics& g)
             pfs::ClashOverlay::paintSelection (g, *clash, axes, colours);
 }
 
+bool EqCurveDisplay::isAnalyzerOn() const
+{
+    return processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn)->load() >= 0.5f;
+}
+
+/** Follows the choices in the analyzer menu. */
+void EqCurveDisplay::applyAnalyzerView()
+{
+    const auto& settings = processor.getAnalyzerView();
+    const int range = settings.range;
+    if (range != shownRange)
+    {
+        shownRange = range;
+        for (auto* v : { &visualiserPre, &visualiserPost, &visualiserSidechain })
+            v->prepare (Constants::kCurveResolution, Constants::kAnalyzerMaxDB - (float) range, Constants::kAnalyzerMaxDB);
+    }
+
+    // Peaks and trails of a spectrum that was away for a while are old
+    const bool sidechain = settings.showSidechain;
+    if (sidechain != shownSidechain)
+    {
+        shownSidechain = sidechain;
+        visualiserSidechain.clear();
+    }
+
+    // The Speed value was tuned per frame at 60 fps: keep the same decay per
+    // second at the current UI rate.
+    const float speed = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerSpd)->load();
+    const float smoothing = std::pow (speed, 60.0f / (float) Constants::kUITimerHz);
+    for (auto* a : { &spectrumAnalyzerPre, &spectrumAnalyzerPost, &spectrumAnalyzerSidechain })
+    {
+        a->setTiltSlope (settings.tilt);
+        a->setSmoothing (smoothing);
+    }
+}
+
 void EqCurveDisplay::timerCallback()
 {
     updateCurves();
+    applyAnalyzerView();
     if (isShowing())    // a hidden window should not keep all tracks analysing
         clashMonitor.update();
 
     // Update spectrum analyzers (skip when frozen to keep last captured state)
-    auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
-    if (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f && ! analyzerFrozen)
+    if (isAnalyzerOn() && ! analyzerFrozen)
     {
-        // Analyzer Speed parameter (0 = fast, 1 = slow decay)
-        if (auto* speedParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerSpd))
-        {
-            // The Speed value was tuned per frame at 60 fps: keep the same
-            // decay per second at the current UI rate.
-            const float smoothing = std::pow (speedParam->load(), 60.0f / (float) Constants::kUITimerHz);
-            spectrumAnalyzerPre.setSmoothing (smoothing);
-            spectrumAnalyzerPost.setSmoothing (smoothing);
-        }
-
         float w = (float) getWidth();
         float h = (float) getHeight();
         if (w > 0 && h > 0)
@@ -167,6 +232,9 @@ void EqCurveDisplay::timerCallback()
             if (spectrumAnalyzerPre.update (processor.getFFTProcessorPre(), w, h))
                 visualiserPre.pushFrame (spectrumAnalyzerPre.getSmoothedMagnitudes().data(),
                                          spectrumAnalyzerPre.getNumPoints());
+            if (shownSidechain && spectrumAnalyzerSidechain.update (processor.getFFTProcessorSidechain(), w, h))
+                visualiserSidechain.pushFrame (spectrumAnalyzerSidechain.getSmoothedMagnitudes().data(),
+                                               spectrumAnalyzerSidechain.getNumPoints());
             if (spectrumAnalyzerPost.update (processor.getFFTProcessorPost(), w, h))
             {
                 auto& fft = processor.getFFTProcessorPost();
@@ -181,6 +249,7 @@ void EqCurveDisplay::timerCallback()
     const float dt = 1.0f / (float) Constants::kUITimerHz;
     visualiserPre.tick (dt);
     visualiserPost.tick (dt);
+    visualiserSidechain.tick (dt);
 
     if (useOpenGL && glRenderer != nullptr)
         prepareGLData();
@@ -394,7 +463,9 @@ void EqCurveDisplay::paint (juce::Graphics& g)
         g.drawLine (w - 0.5f, 0.0f, w - 0.5f, h, 1.0f);
     }
 
+    drawSidechainSpectrum (g);
     drawClashes (g);
+    drawMatchTarget (g);
 
     // Preview and sketch (lightweight, software-only)
     if (showPreview && ! sketchMode)
@@ -404,8 +475,7 @@ void EqCurveDisplay::paint (juce::Graphics& g)
 
     drawBandHandles (g);
     drawTooltip (g);
-    if (auto* onParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
-        onParam != nullptr && onParam->load() >= 0.5f)
+    if (isAnalyzerOn() && processor.getAnalyzerView().showPost)
         visualiserPost.paintFrozenOverlay (g, getLocalBounds().toFloat(), postStyle(),
                                            [this] (int i) { return frequencyForDisplayPoint (i); });
     drawFrequencyLabels (g);
@@ -442,13 +512,15 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
     drawGrid (g);
 
     // Spectrum analyzer (drawn behind EQ curves)
-    auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
-    if (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f)
+    if (isAnalyzerOn())
     {
         auto area = getLocalBounds().toFloat();
-        visualiserPre.paint (g, area, preStyle());
-        visualiserPost.paint (g, area, postStyle());
+        if (processor.getAnalyzerView().showPre)
+            visualiserPre.paint (g, area, preStyle());
+        if (processor.getAnalyzerView().showPost)
+            visualiserPost.paint (g, area, postStyle());
     }
+    drawSidechainSpectrum (g);
     drawClashes (g);
 
     drawBandCurves (g);
@@ -457,10 +529,10 @@ void EqCurveDisplay::paintSoftware (juce::Graphics& g)
     if (sketchMode && ! sketchPoints.empty())
         drawSketchPath (g);
     drawCompositeCurve (g);
+    drawMatchTarget (g);
     drawBandHandles (g);
     drawTooltip (g);
-    if (auto* onParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
-        onParam != nullptr && onParam->load() >= 0.5f)
+    if (isAnalyzerOn() && processor.getAnalyzerView().showPost)
         visualiserPost.paintFrozenOverlay (g, getLocalBounds().toFloat(), postStyle(),
                                            [this] (int i) { return frequencyForDisplayPoint (i); });
     drawFrequencyLabels (g);
@@ -911,6 +983,7 @@ void EqCurveDisplay::updateFreezeState()
     const bool frozen = analyzerFrozen || spectrumGrabHeld;
     visualiserPre.setFrozen (frozen);
     visualiserPost.setFrozen (frozen);
+    visualiserSidechain.setFrozen (frozen);
     repaint();
 }
 
@@ -1112,10 +1185,7 @@ void EqCurveDisplay::prepareGLData()
     {
         CurveDisplayRenderer::SpectrumData spectrum;
 
-        auto* analyzerOnParam = processor.getAPVTS().getRawParameterValue (ParamIDs::kAnalyzerOn);
-        bool analyzerOn = (analyzerOnParam != nullptr && analyzerOnParam->load() >= 0.5f);
-
-        if (analyzerOn)
+        if (isAnalyzerOn())
         {
             auto toVertices = [] (const pfs::SpectrumVisualiser& vis, const std::vector<float>& dB,
                                   std::vector<float>& out)
@@ -1132,7 +1202,7 @@ void EqCurveDisplay::prepareGLData()
             const auto pre = preStyle();
             const auto post = postStyle();
 
-            if (visualiserPre.hasAnyData())
+            if (visualiserPre.hasAnyData() && processor.getAnalyzerView().showPre)
             {
                 spectrum.hasPreData = true;
                 toVertices (visualiserPre, visualiserPre.getLevels(), spectrum.preVertices);
@@ -1141,7 +1211,7 @@ void EqCurveDisplay::prepareGLData()
                 spectrum.preStroke     = pre.accent.withAlpha (pre.strokeAlpha);
             }
 
-            if (visualiserPost.hasAnyData())
+            if (visualiserPost.hasAnyData() && processor.getAnalyzerView().showPost)
             {
                 spectrum.hasPostData = true;
                 toVertices (visualiserPost, visualiserPost.getLevels(), spectrum.postVertices);

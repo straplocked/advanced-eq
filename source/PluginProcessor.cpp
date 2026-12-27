@@ -126,6 +126,8 @@ void AdvancedEQProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     fftProcessorPre.prepare (sampleRate, samplesPerBlock);
     fftProcessorPost.prepare (sampleRate, samplesPerBlock);
+    fftProcessorSidechain.prepare (sampleRate, samplesPerBlock);
+    eqMatch.prepare (sampleRate);
 
     // RMS window: ~300ms
     rmsWindowSamples = (int) (sampleRate * 0.3);
@@ -152,6 +154,7 @@ void AdvancedEQProcessor::releaseResources()
     processingChain.reset();
     fftProcessorPre.reset();
     fftProcessorPost.reset();
+    fftProcessorSidechain.reset();
 }
 
 bool AdvancedEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -298,6 +301,7 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // Update analyzer resolution
     fftProcessorPre.setResolution ((int) rawAnalyzerRes->load());
     fftProcessorPost.setResolution ((int) rawAnalyzerRes->load());
+    fftProcessorSidechain.setResolution ((int) rawAnalyzerRes->load());
 
     // Only the main bus is processed. When the host enables the sidechain
     // bus, `buffer` also carries its channels after the main ones; they are
@@ -325,6 +329,12 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     bool analyzerOn = rawAnalyzerOn->load() >= 0.5f && isEditorOpen();
     if (analyzerOn)
         fftProcessorPre.pushSamples (mainBuffer, mainBuffer.getNumSamples());
+    if (hasSidechain)
+    {
+        if (analyzerOn && analyzerView.showSidechain.load())
+            fftProcessorSidechain.pushSamples (sidechainBuffer, sidechainBuffer.getNumSamples());
+        eqMatch.sidechainTap.push (sidechainBuffer);
+    }
 
     // Process audio through EQ. Hosts may (incorrectly) send more samples
     // than announced in prepareToPlay; the oversamplers and convolvers are
@@ -415,6 +425,8 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // Capture post-EQ spectrum
     if (analyzerOn)
         fftProcessorPost.pushSamples (mainBuffer, mainBuffer.getNumSamples());
+    if (soloBand.load() < 0 && triggerAuditionBand.load() < 0)
+        eqMatch.outputTap.push (mainBuffer);
 
     // Output level metering
     int numSamples = mainBuffer.getNumSamples();
@@ -554,6 +566,14 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     state.appendChild (trackLink.toValueTree(), nullptr);
 
+    juce::ValueTree view (kAnalyzerViewId);
+    view.setProperty ("range", analyzerView.range.load(), nullptr);
+    view.setProperty ("tilt", analyzerView.tilt.load(), nullptr);
+    view.setProperty ("pre", analyzerView.showPre.load(), nullptr);
+    view.setProperty ("post", analyzerView.showPost.load(), nullptr);
+    view.setProperty ("sidechain", analyzerView.showSidechain.load(), nullptr);
+    state.appendChild (view, nullptr);
+
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     copyXmlToBinary (*xml, destData);
 }
@@ -579,6 +599,20 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
         trackLink.fromValueTree (linkTree);
         if (linkTree.isValid())
             newState.removeChild (linkTree, nullptr);
+
+        // The look of the analyzer (absent in older sessions: the defaults)
+        {
+            const AnalyzerView defaults;
+            auto view = newState.getChildWithName (kAnalyzerViewId);
+            const int range = view.getProperty ("range", defaults.range.load());
+            analyzerView.range = juce::jlimit (60, 120, range);
+            analyzerView.tilt = juce::jlimit (0.0f, 6.0f, (float) view.getProperty ("tilt", defaults.tilt.load()));
+            analyzerView.showPre = view.getProperty ("pre", defaults.showPre.load());
+            analyzerView.showPost = view.getProperty ("post", defaults.showPost.load());
+            analyzerView.showSidechain = view.getProperty ("sidechain", defaults.showSidechain.load());
+            if (view.isValid())
+                newState.removeChild (view, nullptr);
+        }
 
         // Restore A/B compare slots
         {

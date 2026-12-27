@@ -26,8 +26,9 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "bottom.phaseInvert",  "Phase Invert \xe2\x80\x94 flips output polarity (180\xc2\xb0 phase shift)." },
         { "bottom.character",    "Character Mode \xe2\x80\x94 selects analog modeling flavor: Clean, Smooth, Vintage, or Aggressive." },
         { "bottom.analyzer",     "Spectrum Analyzer \xe2\x80\x94 toggles real-time FFT spectrum display (pre/post EQ)." },
+        { "bottom.analyzerMenu", "Analyzer settings \xe2\x80\x94 which spectra to show, range, resolution, speed and tilt. A tilt of 4.5 dB/oct makes most music look level." },
         { "bottom.freeze",       "Freeze Analyzer \xe2\x80\x94 pauses the spectrum at the current frame for inspection." },
-        { "bottom.match",        "EQ Match \xe2\x80\x94 opens the panel to capture a reference spectrum and auto-fit bands." },
+        { "bottom.match",        "EQ Match \xe2\x80\x94 makes this track sound like a reference: a file, another track, the sidechain or another part." },
         { "bottom.allEqs",       "All EQs \xe2\x80\x94 the EQ of every track side by side. Move, add and remove bands on any of them from here." },
         { "allEqs.filter",       "Filter \xe2\x80\x94 only shows the tracks with this in their name." },
         { "allEqs.zoom",         "Size \xe2\x80\x94 larger cards, or more of them at once. Pinching does the same." },
@@ -80,11 +81,16 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "levelMeter",          "Output Level Meter \xe2\x80\x94 peak and RMS output levels (L/R). Red indicates clipping." },
 
         // EQMatchPanel
-        { "match.captureRef",    "Capture Reference \xe2\x80\x94 records the spectrum of the target sound to match." },
-        { "match.captureCur",    "Capture Current \xe2\x80\x94 records the spectrum of the source to be shaped." },
-        { "match.compute",       "Match \xe2\x80\x94 computes EQ bands that transform the current spectrum toward the reference." },
-        { "match.apply",         "Apply \xe2\x80\x94 creates new EQ bands with the computed match settings." },
-        { "match.close",         "Close \xe2\x80\x94 hides the EQ Match panel." },
+        { "match.listen",        "Listen \xe2\x80\x94 averages the sound of this track, after its EQ. Play the part that should change; about 30 seconds is plenty." },
+        { "match.restart",       "Start over \xe2\x80\x94 forgets what was heard of this track so far." },
+        { "match.source",        "Reference \xe2\x80\x94 what this track should sound like: another part of it, the sidechain, another track with an Advanced plugin, an audio file, or a saved reference. You can also drop an audio file here." },
+        { "match.record",        "Record \xe2\x80\x94 averages this track as the reference. Play the part you like, then stop, and listen to the part that should change." },
+        { "match.save",          "Save \xe2\x80\x94 keeps the average of the reference as a small file, to use it in any session." },
+        { "match.go",            "Match \xe2\x80\x94 adds EQ bands for the white line. How loud the reference is makes no difference." },
+        { "match.detail",        "Detail \xe2\x80\x94 the number of bands. Few bands follow the overall tone, many follow small details too." },
+        { "match.back",          "Back \xe2\x80\x94 removes the new bands and analyzes again." },
+        { "match.finish",        "Finish \xe2\x80\x94 keeps the new bands. One undo removes them all." },
+        { "match.close",         "Close \xe2\x80\x94 hides the EQ Match panel. New bands stay." },
     };
 
     auto it = database.find (componentID.toStdString());
