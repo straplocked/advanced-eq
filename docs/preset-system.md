@@ -234,6 +234,20 @@ The phase mode changes the delay, so it stays too, unless the preset names it.
 | Creative Sweep Low To High | Automate band 1 up through the build and jump back on the drop. |
 | Creative Tiny Radio | For an intro that opens into the full mix. |
 
+## Switching presets by MIDI
+
+Switch on **MIDI PC** at the bottom of the window. The preset browser then shows a number next to each preset that has one, and a MIDI program
+change loads it. In Live, that is **Pgm** in a MIDI clip.
+
+- Without your own list, programs 1 to 128 are the first 128 presets, factory presets first.
+- To choose what is where, save presets in a category called `Programs`. Program 1 is then the
+  first of them by name, so names such as `1 Intro` and `2 Verse` fix the order.
+- The change comes a few milliseconds after the message, not on the exact sample, and it is one
+  undo step. Bank select is not used.
+- It works in VST3 and CLAP. Hosts do not send MIDI to the AU version, because it is registered as
+  a plain audio effect. In VST3 the program is a parameter, so sending the same program twice in a
+  row does nothing the second time.
+
 ## Adding a factory preset
 
 Add it to `source/presets/FactoryPresets.cpp` with a name, a category and a hint, and only the

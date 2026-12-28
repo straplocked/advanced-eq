@@ -23,8 +23,7 @@
 #include "match/EqMatch.h"
 #include "utils/Constants.h"
 
-class AdvancedEQProcessor : public juce::AudioProcessor,
-                            private juce::AsyncUpdater
+class AdvancedEQProcessor : public juce::AudioProcessor
 {
 public:
     AdvancedEQProcessor();
@@ -45,10 +44,11 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    // Programs are for VST3, which has no MIDI program changes: see pfs::ProgramChange
+    int getNumPrograms() override                         { return programs.getNumPrograms (wrapperType); }
+    int getCurrentProgram() override                      { return programs.getCurrent(); }
+    void setCurrentProgram (int index) override           { programs.receive (index); }
+    const juce::String getProgramName (int index) override { return programs.getName (index); }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -140,11 +140,9 @@ private:
     /** Hands all parameters to the DSP (lock-free atomic reads). A change of
         phase mode, oversampling or delay waits for a short fade-out. */
     void applyParameters();
-    void handleAsyncUpdate() override;
 
     // MIDI program change received on the audio thread, applied on the
     // message thread (-1 = none pending)
-    std::atomic<int> pendingProgramChange { -1 };
     std::atomic<int> soloBand { -1 };
     std::atomic<int> triggerAuditionBand { -1 };
 
@@ -152,6 +150,7 @@ private:
     juce::AudioProcessorValueTreeState apvts;
     BandEditor bandEditor;
     PresetManager presetManager;
+    pfs::ProgramChange& programs = presetManager.offerProgramChange (ParamIDs::kMidiProgramChange);
 
     // A/B comparison (guarded: hosts may call get/setStateInformation off
     // the message thread)
@@ -187,7 +186,6 @@ private:
     std::atomic<float>* rawPhaseInvert = nullptr;
     std::atomic<float>* rawAnalyzerRes = nullptr;
     std::atomic<float>* rawProcessMode = nullptr;
-    std::atomic<float>* rawMidiPC      = nullptr;
     std::atomic<float>* rawOutputWidth = nullptr;
     std::atomic<float>* rawLPQuality   = nullptr;
     std::atomic<float>* rawOutputPan   = nullptr;
