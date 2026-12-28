@@ -37,7 +37,7 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 - **Phase inversion** toggle
 
 ### Workflow
-- **All EQs** -- the EQ of every track side by side, with spectrum and clashes. Move, add, bypass and remove bands on any of them from one window; filter by track name, pin, zoom
+- **All EQs** -- the EQ of every track side by side, with spectrum and clashes. Move, add, bypass and remove bands on any of them from one window; copy a whole EQ to another track (Cmd/Ctrl+C and V with the mouse over it), load presets on any track; filter by track name, pin, zoom
 - **Whole bands:** bypass, split into left/right or mid/side, invert, copy and paste between EQs
 - **Zoom** into the frequency axis by dragging its scale
 - **Undo/Redo** with Cmd+Z / Cmd+Shift+Z keyboard shortcuts
@@ -72,6 +72,8 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | Track clashes: four tracks play, the purple line is the loudest of the others, red is where they mask each other (`tools/capture_clashes.sh`). | All EQs: moving a band of the vocal's EQ from the guitar's window (`tools/capture_features.sh`). |
 | ![Spectral band](docs/images/eq-spectral.gif) | ![Zoom](docs/images/eq-zoom.gif) |
 | A spectral band at 880 Hz turns down a whistling tone and leaves the rest. | Zooming with the frequency scale. |
+| ![Copying an EQ](docs/images/eq-all-eqs-copy.gif) | |
+| The vocal's whole EQ is copied to the synth pad, which then gets a preset from its menu. | |
 | ![EQ Match](docs/images/eq-match.gif) | ![Analyzer menu](docs/images/eq-analyzer-menu.png) |
 | EQ Match: a guitar takes on the tone of the vocal track, then the slider changes the detail ([how it works](docs/eq-match.md), `tools/capture_match.sh`). | The analyzer menu. |
 

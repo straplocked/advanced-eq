@@ -63,7 +63,9 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     trackLink.setChangeHandler ([this] { sessionStateChanged(); });
     eqPublisher = std::make_unique<EqLink::Publisher> (trackLink.getId(), bandEditor, apvts, undoManager,
         EqLink::Publisher::Source { [this] (EqLink::State& state) { describeForOthers (state); },
-                                    [this] { apvts.copyState(); undoManager.beginNewTransaction(); } });
+                                    [this] { apvts.copyState(); undoManager.beginNewTransaction(); },
+                                    [this] (const auto& values) { presetManager.applyValues (values); },
+                                    [this] (const juce::String& name, bool isFactory) { loadPresetByName (name, isFactory); } });
 }
 
 AdvancedEQProcessor::~AdvancedEQProcessor()
@@ -81,6 +83,25 @@ void AdvancedEQProcessor::describeForOthers (EqLink::State& state)
     state.proportionalQ = ProcessingChain::proportionalQFor ((int) rawAnalogMode->load(), rawGainQ->load() >= 0.5f);
     state.sampleRate = getSampleRate() > 0.0 ? (float) getSampleRate() : 48000.0f;
     state.bypassed = rawBypass->load() >= 0.5f ? 1u : 0u;
+}
+
+/** For a window on another track. Without a name: the settings of a fresh EQ. */
+void AdvancedEQProcessor::loadPresetByName (const juce::String& name, bool isFactory)
+{
+    if (name.isEmpty())
+    {
+        presetManager.applyInit();
+        return;
+    }
+    if (! isFactory)
+        presetManager.rescanUserPresets();      // it may have been saved a moment ago
+    const auto& presets = presetManager.getAllPresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+        if (presets[i].isFactory == isFactory && presets[i].name == name)
+        {
+            presetManager.applyPreset ((int) i);
+            return;
+        }
 }
 
 void AdvancedEQProcessor::handleAsyncUpdate()

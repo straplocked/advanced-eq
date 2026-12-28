@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Captures the docs images for the EQs of all tracks, spectral bands and the
-# zoom: docs/images/eq-all-eqs.{png,gif}, eq-spectral.gif, eq-zoom.gif. Same
+# zoom: docs/images/eq-all-eqs.{png,gif}, eq-all-eqs-copy.gif, eq-spectral.gif, eq-zoom.gif. Same
 # needs as tools/capture_screenshots.sh.
 #
 # Usage: tools/capture_features.sh [build-dir] [out-dir]
@@ -71,6 +71,15 @@ sleep 0.5; xdotool mousemove 611 175; sleep 0.5; xdotool mousedown 1
 glide 611 175 560 235 25; sleep 0.4
 glide 560 235 600 130 25; sleep 0.4
 glide 600 130 611 175 20; xdotool mouseup 1; park
+endrec
+
+# The vocal's EQ is copied to the synth pad, which then gets a preset from its menu
+record eq-all-eqs-copy 12
+sleep 0.4; glide 700 400 540 250 12; sleep 0.3; xdotool key ctrl+c; sleep 1
+glide 540 250 180 480 15; sleep 0.3; xdotool key ctrl+v; sleep 1.6
+glide 180 480 216 316 10; xdotool click 1; sleep 0.8
+glide 216 316 250 373 8; sleep 0.8; glide 250 373 400 373 8; sleep 0.8
+glide 400 373 530 375 8; sleep 0.8; xdotool click 1; sleep 0.3; glide 530 375 700 460 10
 endrec
 stop
 

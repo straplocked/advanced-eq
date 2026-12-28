@@ -134,6 +134,7 @@ private:
     void pushBandParameters();
     ProcessingChain::Structure getWantedStructure() const;
     void describeForOthers (EqLink::State& state);
+    void loadPresetByName (const juce::String& name, bool isFactory);
     int addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra);
 
     /** Hands all parameters to the DSP (lock-free atomic reads). A change of

@@ -297,26 +297,34 @@ bool AdvancedEQEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
     // Cmd+Z = Undo
     if (key == juce::KeyPress ('z', commandKey, 0))
     {
-        processorRef.getUndoManager().undo();
+        if (! (allEqsPanel.isVisible() && allEqsPanel.undoUnderMouse (false)))
+            processorRef.getUndoManager().undo();
         return true;
     }
 
     // Cmd+Shift+Z = Redo
     if (key == juce::KeyPress ('z', commandKey | juce::ModifierKeys::shiftModifier, 0))
     {
-        processorRef.getUndoManager().redo();
+        if (! (allEqsPanel.isVisible() && allEqsPanel.undoUnderMouse (true)))
+            processorRef.getUndoManager().redo();
         return true;
     }
 
     if (key == juce::KeyPress ('c', commandKey, 0))
     {
-        curveDisplay.copySelectedBands();
+        if (allEqsPanel.isVisible())
+            allEqsPanel.copyUnderMouse();
+        else
+            curveDisplay.copySelectedBands();
         return true;
     }
 
     if (key == juce::KeyPress ('v', commandKey, 0))
     {
-        curveDisplay.pasteBands();
+        if (allEqsPanel.isVisible())
+            allEqsPanel.pasteUnderMouse();
+        else
+            curveDisplay.pasteBands();
         return true;
     }
 

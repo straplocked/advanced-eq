@@ -52,6 +52,10 @@ public:
         };
         addAndMakeVisible (pinButton);
 
+        menuButton.setComponentID ("allEqs.menu");
+        menuButton.onClick = [this] { showEqMenu(); };
+        addAndMakeVisible (menuButton);
+
         output.setSliderStyle (juce::Slider::LinearBar);
         output.setRange (-30.0, 30.0, 0.1);
         output.setDoubleClickReturnValue (true, 0.0);
@@ -111,6 +115,14 @@ public:
     uint64_t getId() const { return id; }
     const juce::String& getEqName() const { return name; }
 
+    /** Says for a moment what was just done to this EQ. */
+    void flash (const juce::String& text)
+    {
+        flashText = text;
+        flashUntil = juce::Time::getMillisecondCounter() + 1800;
+        repaint();
+    }
+
     void resized() override
     {
         auto top = getLocalBounds().removeFromTop (kTitleHeight).reduced (3, 2);
@@ -123,6 +135,12 @@ public:
             top.removeFromRight (3);
         }
         pinButton.setBounds (top.removeFromRight (28));
+        menuButton.setVisible (getWidth() > 170);       // the right click has the same items
+        if (menuButton.isVisible())
+        {
+            top.removeFromRight (3);
+            menuButton.setBounds (top.removeFromRight (20));
+        }
         titleArea = top.withTrimmedLeft (5);
         graph = getLocalBounds().withTrimmedTop (kTitleHeight).toFloat().reduced (1.0f);
         updateCurve();
@@ -354,9 +372,29 @@ private:
             menu.addItem ("Add Band Here", graph.contains (position) && state.findFree() >= 0, false, [this, position] { add (position, FilterType::Bell); });
         }
         menu.addSeparator();
+        addEqItems (menu);
+        menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+    }
+
+    void showEqMenu()
+    {
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());
+        addEqItems (menu);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuButton).withDeletionCheck (*this));
+    }
+
+    void addEqItems (juce::PopupMenu& menu)
+    {
+        juce::PopupMenu presets;
+        owner.addPresetItems (presets, id);
+        menu.addItem ("Copy EQ", [this] { owner.copyEq (id); });
+        menu.addItem ("Paste EQ", ! owner.processor.getPresetManager().fromClipboardText (juce::SystemClipboard::getTextFromClipboard()).empty(), false, [this] { owner.pasteEq (id); });
+        menu.addSubMenu ("Load Preset", presets);
+        menu.addItem ("Reset EQ", [this] { if (owner.session.loadPreset (id, {}, true)) flash ("Reset"); });
+        menu.addSeparator();
         menu.addItem ("Undo in This EQ", [this] { owner.session.undo (id); });
         menu.addItem ("Redo in This EQ", [this] { owner.session.redo (id); });
-        menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
 
     void updateCurve()
@@ -452,7 +490,11 @@ private:
         }
 
         juce::String note;
-        if (hovered >= 0 && state.isUsed (hovered))
+        if (juce::Time::getMillisecondCounter() < flashUntil)
+        {
+            note = flashText;
+        }
+        else if (hovered >= 0 && state.isUsed (hovered))
         {
             const auto type = state.getType (hovered);
             note = ParamIDs::getFilterTypeNames()[(int) type] + "  " + FrequencyUtils::formatFrequency (state.get (hovered, ParamIDs::kFrequency));
@@ -485,7 +527,7 @@ private:
     pfs::ClashMonitor::Bands levels {};
     std::vector<Clash> clashes;
 
-    juce::TextButton bypassButton { "Byp" }, pinButton { "Pin" };
+    juce::TextButton bypassButton { "Byp" }, pinButton { "Pin" }, menuButton { juce::String::charToString (0x25BE) };
     juce::Slider output;
     juce::Rectangle<int> titleArea;
     juce::Rectangle<float> graph;
@@ -497,7 +539,8 @@ private:
     struct { float hz = 0.0f, gain = 0.0f, q = 1.0f; } start;
     juce::Point<float> mouse { -1.0f, -1.0f };
     float slopeWheel = 0.0f;
-    juce::uint32 ownUntil = 0;
+    juce::uint32 ownUntil = 0, flashUntil = 0;
+    juce::String flashText;
 };
 
 //==============================================================================
@@ -568,6 +611,93 @@ bool AllEqsPanel::keyPressed (const juce::KeyPress& key)
         return false;
     onClose();
     return true;
+}
+
+//==============================================================================
+AllEqsPanel::Card* AllEqsPanel::findCardUnderMouse() const
+{
+    for (const auto& c : cards)
+        if (c->isMouseOver (true))
+            return c.get();
+    return nullptr;
+}
+
+void AllEqsPanel::copyEq (uint64_t instance)
+{
+    session.update();
+    const auto settings = session.getSettings (instance);
+    if (settings.empty())
+        return;
+    juce::SystemClipboard::copyTextToClipboard (processor.getPresetManager().toClipboardText (settings));
+    if (auto* card = static_cast<Card*> (findCard (instance)))
+        card->flash ("Copied");
+}
+
+bool AllEqsPanel::pasteEq (uint64_t instance)
+{
+    const auto settings = processor.getPresetManager().fromClipboardText (juce::SystemClipboard::getTextFromClipboard());
+    const bool done = ! settings.empty() && session.applySettings (instance, settings);
+    if (auto* card = static_cast<Card*> (findCard (instance)))
+        card->flash (done ? "Pasted" : "No EQ on the clipboard");
+    return done;
+}
+
+bool AllEqsPanel::copyUnderMouse()
+{
+    const auto* card = findCardUnderMouse();
+    if (card != nullptr)
+        copyEq (card->getId());
+    return card != nullptr;
+}
+
+bool AllEqsPanel::pasteUnderMouse()
+{
+    const auto* card = findCardUnderMouse();
+    if (card != nullptr)
+        pasteEq (card->getId());
+    return card != nullptr;
+}
+
+bool AllEqsPanel::undoUnderMouse (bool redo)
+{
+    const auto* card = findCardUnderMouse();
+    if (card != nullptr)
+        redo ? session.redo (card->getId()) : session.undo (card->getId());
+    return card != nullptr;
+}
+
+/** The user's own presets first, then the factory ones, a submenu per category. */
+void AllEqsPanel::addPresetItems (juce::PopupMenu& menu, uint64_t instance)
+{
+    auto& library = processor.getPresetManager();
+    library.rescanUserPresets();        // another EQ may have saved one
+
+    juce::PopupMenu group;
+    juce::String groupName;
+    const auto endGroup = [&]
+    {
+        if (group.containsAnyActiveItems())
+            menu.addSubMenu (groupName, group);
+        group = {};
+    };
+    for (const int index : library.getDisplayOrder())
+    {
+        const auto& preset = library.getAllPresets()[(size_t) index];
+        const auto wanted = preset.isFactory ? preset.category
+                          : preset.category == "User" ? juce::String ("My Presets") : "My Presets: " + preset.category;
+        if (wanted != groupName)
+        {
+            endGroup();
+            groupName = wanted;
+        }
+        group.addItem (preset.name, [this, instance, name = preset.name, isFactory = preset.isFactory]
+        {
+            if (session.loadPreset (instance, name, isFactory))
+                if (auto* card = static_cast<Card*> (findCard (instance)))
+                    card->flash (name);
+        });
+    }
+    endGroup();
 }
 
 void AllEqsPanel::refresh()
