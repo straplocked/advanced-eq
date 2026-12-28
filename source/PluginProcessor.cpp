@@ -40,7 +40,6 @@ AdvancedEQProcessor::AdvancedEQProcessor()
     rawPhaseInvert = apvts.getRawParameterValue (ParamIDs::kPhaseInvert);
     rawAnalyzerRes = apvts.getRawParameterValue (ParamIDs::kAnalyzerRes);
     rawProcessMode = apvts.getRawParameterValue (ParamIDs::kProcessMode);
-    rawMidiPC      = apvts.getRawParameterValue (ParamIDs::kMidiProgramChange);
     rawOutputWidth = apvts.getRawParameterValue (ParamIDs::kOutputWidth);
     rawOutputPan   = apvts.getRawParameterValue (ParamIDs::kOutputPan);
     rawLPQuality   = apvts.getRawParameterValue (ParamIDs::kLinearPhaseQuality);
@@ -71,7 +70,6 @@ AdvancedEQProcessor::AdvancedEQProcessor()
 AdvancedEQProcessor::~AdvancedEQProcessor()
 {
     eqPublisher.reset();
-    cancelPendingUpdate();
 }
 
 void AdvancedEQProcessor::describeForOthers (EqLink::State& state)
@@ -102,17 +100,6 @@ void AdvancedEQProcessor::loadPresetByName (const juce::String& name, bool isFac
             presetManager.applyPreset ((int) i);
             return;
         }
-}
-
-void AdvancedEQProcessor::handleAsyncUpdate()
-{
-    const int program = pendingProgramChange.exchange (-1);
-    if (program < 0)
-        return;
-
-    const auto& presets = presetManager.getAllPresets();
-    if (! presets.empty())
-        presetManager.applyPreset (program % (int) presets.size());
 }
 
 const juce::String AdvancedEQProcessor::getName() const
@@ -296,22 +283,7 @@ void AdvancedEQProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBu
 
     // Process MIDI CC messages for MIDI Learn
     midiLearnManager.processMidi (midiMessages);
-
-    // MIDI Program Change: load presets via MIDI
-    if (rawMidiPC->load() >= 0.5f)
-    {
-        for (const auto metadata : midiMessages)
-        {
-            auto msg = metadata.getMessage();
-            if (msg.isProgramChange())
-            {
-                // Applying a preset rewrites APVTS state, allocates and may
-                // read files, so it must not run here on the audio thread.
-                pendingProgramChange.store (msg.getProgramChangeNumber());
-                triggerAsyncUpdate();
-            }
-        }
-    }
+    programs.processMidi (midiMessages);
 
     // Set from the UI while listening to one band
     processingChain.setSoloBand (soloBand.load());

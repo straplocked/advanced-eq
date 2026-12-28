@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- MIDI PC: the preset browser shows the program numbers, and presets saved in the category "Programs" make up your own numbered list
 - All EQs window: copy the whole EQ of one track and paste it on another, load a preset on any track, or reset it. In the menu of each EQ; Cmd/Ctrl+C, V and Z work on the EQ under the mouse. One undo step on that track; its bypass, oversampling and analyzer stay as they are
 - EQ Match is new: the reference can be an audio file (also dropped on the panel), another track with an Advanced plugin, the sidechain, another part of the same track or a saved reference. A white line shows the difference while it listens; a slider sets how many bands to use, and all of it is one undo step
 - Analyzer menu: before/after the EQ, external sidechain spectrum, range, resolution, speed and tilt
@@ -23,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Band strip knobs: Cmd/Ctrl-click resets to default, Shift-drag for fine adjust
 
 ### Changed
+- MIDI PC works in the VST3 version too. It did nothing there, because VST3 passes program changes on in another way
 - The analyzer shows 90 dB from top to bottom (was 106); the menu has 60 and 120 too
 - EQ Match compares tone only. It used to read a difference in loudness as an EQ change, listened for 3 seconds and used bells only
 - Double-clicking a band dot now opens value entry instead of removing the band (remove with Delete/Backspace or the right-click menu)
