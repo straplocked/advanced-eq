@@ -42,6 +42,7 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "bottom.midiPC",       "MIDI Program Change \xe2\x80\x94 load presets via MIDI program change messages." },
         { "bottom.processMode",  "Processing Mode \xe2\x80\x94 Zero Latency, Natural Phase (the phase of analog filters up to 20 kHz, short delay) or Linear Phase (no phase shift, longer delay)." },
         { "bottom.lpQuality",    "Resolution \xe2\x80\x94 of Linear Phase and spectral bands. Higher is more exact in the bass and adds more delay. Spectral bands go up to High." },
+        { "header.view",         "View \xe2\x80\x94 window sizes, and bigger text and controls. F11 fills the screen." },
         { "header.outputGain",   "Output Gain \xe2\x80\x94 adjusts overall output level after EQ processing (-30 to +30 dB)." },
         { "bottom.help",         "Help Mode \xe2\x80\x94 hover over any control to see what it does." },
 

@@ -19,7 +19,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_opengl/juce_opengl.h>
 
-class AdvancedEQEditor : public juce::AudioProcessorEditor,
+class AdvancedEQEditor : public pfs::ScaledEditor,
                          public juce::KeyListener,
                          public pfs::PresetDropTarget,
                          private juce::Timer
@@ -28,17 +28,15 @@ public:
     explicit AdvancedEQEditor (AdvancedEQProcessor&);
     ~AdvancedEQEditor() override;
 
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
     // KeyListener
     bool keyPressed (const juce::KeyPress& key, juce::Component* originatingComponent) override;
 
-    // Window size presets
-    enum WindowSizePreset { Mini = 0, Small, Medium, Large, XL };
-    void setWindowSizePreset (WindowSizePreset preset);
-
 private:
+    void paintContent (juce::Graphics&) override;
+    void layoutContent() override;
+    void sizePicked (int width, int height) override;
+    void showViewMenu (juce::Component& button);
+
     AdvancedEQProcessor& processorRef;
     AdvancedEqLookAndFeel lookAndFeel;
 
@@ -57,7 +55,7 @@ private:
 
     // Fullscreen
     bool isFullScreen = false;
-    juce::Rectangle<int> previousBounds;
+    juce::Point<int> previousSize;
     void toggleFullScreen();
     void showClashPanel (bool show);
     void showAllEqs (bool show);

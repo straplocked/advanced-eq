@@ -572,6 +572,8 @@ void AdvancedEQProcessor::getStateInformation (juce::MemoryBlock& destData)
     view.setProperty ("pre", analyzerView.showPre.load(), nullptr);
     view.setProperty ("post", analyzerView.showPost.load(), nullptr);
     view.setProperty ("sidechain", analyzerView.showSidechain.load(), nullptr);
+    view.setProperty ("windowWidth", windowSize.width.load(), nullptr);
+    view.setProperty ("windowHeight", windowSize.height.load(), nullptr);
     state.appendChild (view, nullptr);
 
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
@@ -610,6 +612,8 @@ void AdvancedEQProcessor::setStateInformation (const void* data, int sizeInBytes
             analyzerView.showPre = view.getProperty ("pre", defaults.showPre.load());
             analyzerView.showPost = view.getProperty ("post", defaults.showPost.load());
             analyzerView.showSidechain = view.getProperty ("sidechain", defaults.showSidechain.load());
+            windowSize.width = view.getProperty ("windowWidth", 0);
+            windowSize.height = view.getProperty ("windowHeight", 0);
             if (view.isValid())
                 newState.removeChild (view, nullptr);
         }

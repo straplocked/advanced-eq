@@ -108,6 +108,10 @@ public:
     };
     OverviewSettings overview;
 
+    /** Size of the window at 100 %, saved with the session. 0: not opened yet. */
+    struct WindowSize { std::atomic<int> width { 0 }, height { 0 }; };
+    WindowSize windowSize;
+
     /** How the analyzer looks. Saved with the session, but neither automatable
         nor part of presets, A/B or undo. Resolution and speed are parameters. */
     struct AnalyzerView

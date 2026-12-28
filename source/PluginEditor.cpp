@@ -19,6 +19,8 @@ namespace
     constexpr int kGLProbeIntervalMs = 250;
     constexpr int kGLProbeMaxAttempts = 8;   // ~2 seconds
 
+    constexpr int kMinWidth = 825, kMinHeight = 495;
+
     /** Returns true unless the user has opted in to OpenGL rendering with
      *  ADVANCED_EQ_ENABLE_OPENGL=1 (any value other than "0"). */
     bool openGLDisabledByEnvironment()
@@ -34,7 +36,7 @@ namespace
 }
 
 AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
-    : AudioProcessorEditor (&p),
+    : ScaledEditor (p),
       processorRef (p),
       headerToolbar (p),
       clashMonitor (p.getTrackLink()),
@@ -47,13 +49,16 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
       allEqsPanel (p, clashMonitor),
       midiMappingsPanel (p.getMidiLearnManager())
 {
+    // Read first: laying out writes the size back
+    const juce::Point<int> saved (processorRef.windowSize.width, processorRef.windowSize.height);
+
     processorRef.editorOpened();
     setLookAndFeel (&lookAndFeel);
 
-    addAndMakeVisible (headerToolbar);
-    addAndMakeVisible (curveDisplay);
-    addAndMakeVisible (controlStrip);
-    addAndMakeVisible (levelMeter);
+    content.addAndMakeVisible (headerToolbar);
+    content.addAndMakeVisible (curveDisplay);
+    content.addAndMakeVisible (controlStrip);
+    content.addAndMakeVisible (levelMeter);
 
     // Wire band selection callback to bottom control strip
     curveDisplay.onBandSelected = [this] (int band)
@@ -91,20 +96,16 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
         presetBrowser.importFiles (files);
     };
 
-    // Fullscreen toggle
-    headerToolbar.onFullscreenClicked = [this]
-    {
-        toggleFullScreen();
-    };
+    headerToolbar.onViewClicked = [this] (juce::Component& button) { showViewMenu (button); };
 
     // Match panel (initially hidden, overlaid on curve display)
-    addChildComponent (matchPanel);
+    content.addChildComponent (matchPanel);
 
     // Preset browser panel (initially hidden)
-    addChildComponent (presetBrowser);
+    content.addChildComponent (presetBrowser);
 
     // Track clash panel (initially hidden)
-    addChildComponent (clashPanel);
+    content.addChildComponent (clashPanel);
     curveDisplay.getSelectedClash = [this] { return clashPanel.getSelected(); };
     controlStrip.onClashClicked = [this] { showClashPanel (! clashPanel.isVisible()); };
     clashPanel.onClose = [this] { showClashPanel (false); };
@@ -123,12 +124,12 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     };
 
     // All EQs of the session, in place of the graph
-    addChildComponent (allEqsPanel);
+    content.addChildComponent (allEqsPanel);
     controlStrip.onAllEqsClicked = [this] { showAllEqs (! allEqsPanel.isVisible()); };
     allEqsPanel.onClose = [this] { showAllEqs (false); };
 
     // MIDI mappings panel (initially hidden)
-    addChildComponent (midiMappingsPanel);
+    content.addChildComponent (midiMappingsPanel);
 
     // Wire MIDI Map button in control strip
     controlStrip.onMidiMapClicked = [this]
@@ -137,16 +138,16 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     };
 
     // Help overlay (topmost child, transparent to mouse clicks — shows on hover)
-    addAndMakeVisible (helpOverlay);
+    content.addAndMakeVisible (helpOverlay);
 
     // Register keyboard listener for undo/redo
     addKeyListener (this);
 
-    setSize (Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight);
+    setResizable (true, true);
+    setContentLimits (kMinWidth, kMinHeight, 3840, 2160);
+    setContentSize (saved.x > 0 ? saved.x : Constants::kDefaultEditorWidth, saved.y > 0 ? saved.y : Constants::kDefaultEditorHeight);
     if (processorRef.overview.open)
         showAllEqs (true);
-    setResizable (true, true);
-    setResizeLimits (825, 495, 2112, 1188);
 
     // Software painting by default (cheaper on macOS); the OpenGL renderer is
     // kept as an opt-in with ADVANCED_EQ_ENABLE_OPENGL=1.
@@ -195,7 +196,7 @@ void AdvancedEQEditor::fallBackToSoftwareRendering()
     openGLContext.detach();
     openGLActive = false;
     curveDisplay.setUseOpenGL (false);
-    repaint();   // the editor background now has to cover the curve area again
+    content.repaint();   // the editor background now has to cover the curve area again
 }
 
 AdvancedEQEditor::~AdvancedEQEditor()
@@ -209,7 +210,7 @@ AdvancedEQEditor::~AdvancedEQEditor()
     setLookAndFeel (nullptr);
 }
 
-void AdvancedEQEditor::paint (juce::Graphics& g)
+void AdvancedEQEditor::paintContent (juce::Graphics& g)
 {
     // With OpenGL active, JUCE composites this component tree *on top of*
     // the GL frame. An opaque fill over the curve area would hide everything
@@ -221,9 +222,12 @@ void AdvancedEQEditor::paint (juce::Graphics& g)
     g.fillAll (ColourPalette::background());
 }
 
-void AdvancedEQEditor::resized()
+void AdvancedEQEditor::layoutContent()
 {
-    auto bounds = getLocalBounds();
+    processorRef.windowSize.width = getChosenSize().x;
+    processorRef.windowSize.height = getChosenSize().y;
+
+    auto bounds = content.getLocalBounds();
 
     headerToolbar.setBounds (bounds.removeFromTop (36));
     controlStrip.setBounds (bounds.removeFromBottom (120));
@@ -254,7 +258,7 @@ void AdvancedEQEditor::resized()
                                   300, curveBoundsForBrowser.getHeight());
 
     // Help overlay covers entire editor, always on top
-    helpOverlay.setBounds (getLocalBounds());
+    helpOverlay.setBounds (content.getLocalBounds());
     helpOverlay.toFront (false);
 }
 
@@ -265,7 +269,7 @@ void AdvancedEQEditor::showClashPanel (bool show)
         processorRef.getTrackLink().setShownOnGraph (true);
     clashPanel.setVisible (show);
     controlStrip.setClashPanelOpen (show);
-    resized();
+    layoutContent();
 }
 
 void AdvancedEQEditor::showMatchPanel (bool show)
@@ -337,27 +341,28 @@ void AdvancedEQEditor::toggleFullScreen()
 {
     if (isFullScreen)
     {
-        setBounds (previousBounds);
-        isFullScreen = false;
+        sizePicked (previousSize.x, previousSize.y);
+        return;
     }
-    else
-    {
-        previousBounds = getBounds();
-        auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
-        if (display != nullptr)
-            setBounds (display->userArea);
-        isFullScreen = true;
-    }
+    previousSize = getChosenSize();
+    fillScreen();
+    isFullScreen = true;
 }
 
-void AdvancedEQEditor::setWindowSizePreset (WindowSizePreset preset)
+void AdvancedEQEditor::sizePicked (int width, int height)
 {
-    switch (preset)
-    {
-        case Mini:   setSize (825, 495); break;
-        case Small:  setSize (935, 561); break;
-        case Medium: setSize (1100, 660); break;
-        case Large:  setSize (1320, 792); break;
-        case XL:     setSize (1650, 990); break;
-    }
+    isFullScreen = false;
+    setContentSize (width, height);
+}
+
+void AdvancedEQEditor::showViewMenu (juce::Component& button)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());
+    addViewItems (menu, { { "Mini", kMinWidth, kMinHeight },
+                          { "Small", 935, 561 },
+                          { "Medium", Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight },
+                          { "Large", 1320, 792 },
+                          { "Extra large", 1650, 990 } });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&button).withDeletionCheck (*this));
 }
