@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- All EQs window: copy the whole EQ of one track and paste it on another, load a preset on any track, or reset it. In the menu of each EQ; Cmd/Ctrl+C, V and Z work on the EQ under the mouse. One undo step on that track; its bypass, oversampling and analyzer stay as they are
 - EQ Match is new: the reference can be an audio file (also dropped on the panel), another track with an Advanced plugin, the sidechain, another part of the same track or a saved reference. A white line shows the difference while it listens; a slider sets how many bands to use, and all of it is one undo step
 - Analyzer menu: before/after the EQ, external sidechain spectrum, range, resolution, speed and tilt
 - 129 factory presets sorted by what you put them on: vocals, talk and comedy, drums, guitars, bass, keys and synths, jams, buses, mastering. Each has a hint that says what to adjust first

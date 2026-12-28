@@ -114,7 +114,13 @@ void Publisher::timerCallback()
     {
         // Edits come in groups, so that none of them is heard half done
         for (; read != written; ++read)
-            execute (slot.queue[read % Slot::kQueueSize]);
+        {
+            const auto& command = slot.queue[read % Slot::kQueueSize];
+            if (command.type != Command::applySettings && command.type != Command::loadPreset)
+                execute (command);
+            else if (Mail mail; slot.mail.read (mail))
+                open (mail, command.type);
+        }
         slot.read.store (read, std::memory_order_release);
         lastEditMs = now;
     }
@@ -130,6 +136,8 @@ void Publisher::timerCallback()
         for (int b = 0; b < Constants::kMaxBands; ++b)
             for (int v = 0; v < kNumValues; ++v)
                 state.bands[(size_t) b][(size_t) v] = bands.get (b, suffixes[(size_t) v]);
+        for (size_t i = 0; i < state.globals.size(); ++i)
+            state.globals[i] = apvts.getRawParameterValue (kGlobalIds[i])->load();
         source.describe (state);
         slot.state.write (state);
         slot.processId.store (LinkMemory::currentProcessId());
@@ -181,6 +189,31 @@ void Publisher::execute (const Command& command)
             break;
         default: break;
     }
+}
+
+void Publisher::open (Mail& mail, uint32_t type)
+{
+    endGestures();
+    if (type == Command::loadPreset)
+    {
+        mail.presetName.back() = 0;
+        source.loadPreset (juce::String::fromUTF8 (mail.presetName.data()), mail.isFactoryPreset != 0);
+        return;
+    }
+
+    pfs::PresetLibrary::Values values;
+    const auto add = [&] (const juce::String& parameterId, float value)
+    {
+        if (const auto* p = apvts.getParameter (parameterId); p != nullptr && std::isfinite (value))
+            values.emplace_back (parameterId, p->getNormalisableRange().snapToLegalValue (value));
+    };
+    const auto& suffixes = BandEditor::allSuffixes();
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        for (int v = 0; v < kNumValues; ++v)
+            add (ParamIDs::bandParam (b, suffixes[(size_t) v]), mail.bands[(size_t) b][(size_t) v]);
+    for (size_t i = 0; i < mail.globals.size(); ++i)
+        add (kGlobalIds[i], mail.globals[i]);
+    source.applySettings (values);
 }
 
 //==============================================================================
@@ -245,6 +278,55 @@ bool Session::setOutputGain (uint64_t id, float db)  { return send (id, { Comman
 bool Session::endGesture (uint64_t id)               { return send (id, { Command::endGesture, 0, 0, 0.0f }); }
 bool Session::undo (uint64_t id)                     { return send (id, { Command::undo, 0, 0, 0.0f }); }
 bool Session::redo (uint64_t id)                     { return send (id, { Command::redo, 0, 0, 0.0f }); }
+
+bool Session::sendMail (uint64_t id, Command::Type type, const Mail& mail)
+{
+    auto* slot = findSlot (id);
+    if (slot == nullptr)
+        return false;
+    slot->mail.write (mail);
+    return send (id, { type, 0, 0, 0.0f });
+}
+
+pfs::PresetLibrary::Values Session::getSettings (uint64_t id) const
+{
+    pfs::PresetLibrary::Values values;
+    const auto* instance = find (id);
+    if (instance == nullptr)
+        return values;
+    const auto& suffixes = BandEditor::allSuffixes();
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        for (int v = 0; v < kNumValues; ++v)
+            values.emplace_back (ParamIDs::bandParam (b, suffixes[(size_t) v]), instance->state.bands[(size_t) b][(size_t) v]);
+    for (size_t i = 0; i < instance->state.globals.size(); ++i)
+        values.emplace_back (kGlobalIds[i], instance->state.globals[i]);
+    return values;
+}
+
+bool Session::applySettings (uint64_t id, const pfs::PresetLibrary::Values& values)
+{
+    std::map<juce::String, float> byId;
+    for (const auto& [parameterId, value] : getSettings (id))
+        byId[parameterId] = value;
+    for (const auto& [parameterId, value] : values)
+        byId[parameterId] = value;
+    Mail mail;
+    const auto& suffixes = BandEditor::allSuffixes();
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        for (int v = 0; v < kNumValues; ++v)
+            mail.bands[(size_t) b][(size_t) v] = byId[ParamIDs::bandParam (b, suffixes[(size_t) v])];
+    for (size_t i = 0; i < mail.globals.size(); ++i)
+        mail.globals[i] = byId[kGlobalIds[i]];
+    return sendMail (id, Command::applySettings, mail);
+}
+
+bool Session::loadPreset (uint64_t id, const juce::String& name, bool isFactory)
+{
+    Mail mail;
+    name.copyToUTF8 (mail.presetName.data(), mail.presetName.size());
+    mail.isFactoryPreset = isFactory ? 1u : 0u;
+    return sendMail (id, Command::loadPreset, mail);
+}
 
 int Session::addBand (uint64_t id, float hz, float gainDb, FilterType type)
 {

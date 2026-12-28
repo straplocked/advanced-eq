@@ -9,6 +9,7 @@
 #include "PluginProcessor.h"
 #include "ui/components/AllEqsPanel.h"
 #include "TestHelpers.h"
+#include <map>
 
 #if JUCE_MAC
  #include <CoreFoundation/CFRunLoop.h>
@@ -134,6 +135,127 @@ public:
                     editor->setText ("voc");
             expect (waitFor ([&] { return panel.getNumVisibleCards() == 1; }));
             expect (panel.findCard (vocalId) != nullptr);
+        }
+
+        beginTest ("Copying a whole EQ to another track");
+        {
+            const auto clipboardBefore = juce::SystemClipboard::getTextFromClipboard();
+            const auto raw = [] (AdvancedEQProcessor& p, const juce::String& id) { return p.getAPVTS().getRawParameterValue (id)->load(); };
+            const auto setRaw = [] (AdvancedEQProcessor& p, const juce::String& id, float value)
+            {
+                auto* parameter = p.getAPVTS().getParameter (id);
+                parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            };
+            // Every setting of the bass is somewhere else than on the vocal
+            juce::Random random (5);
+            for (auto* parameter : bass.getParameters())
+                if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                    p->setValueNotifyingHost (p->convertTo0to1 (p->convertFrom0to1 (random.nextFloat())));
+            setRaw (bass, ParamIDs::kPluginBypass, 1.0f);
+            setRaw (vocal, ParamIDs::kPluginBypass, 0.0f);
+            setRaw (vocal, ParamIDs::kOversample, 0.0f);
+            setRaw (bass, ParamIDs::kOversample, 1.0f);
+            vocal.getBandEditor().add (3000.0f, 2.5f);
+            pump (600);
+
+            pfs::ClashMonitor monitor (vocal.getTrackLink());
+            AllEqsPanel panel (vocal, monitor);
+            panel.setSize (800, 400);
+            panel.setVisible (false);
+            panel.setVisible (true);
+            expect (waitFor ([&] { return panel.findCard (bassId) != nullptr && panel.findCard (vocalId) != nullptr; }));
+
+            const auto& presets = vocal.getPresetManager();
+            std::map<juce::String, float> before;
+            for (auto* parameter : vocal.getParameters())
+                if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                    before[p->getParameterID()] = p->getValue();
+
+            session.update();
+            const auto settings = presets.fromClipboardText (presets.toClipboardText (session.getSettings (bassId)));
+            expect (settings.size() > 500);
+            expect (session.applySettings (vocalId, settings));
+            const auto isGlobal = [] (const juce::String& id)
+            {
+                return juce::StringArray { ParamIDs::kOversample, ParamIDs::kAnalyzerOn, ParamIDs::kAnalyzerPre, ParamIDs::kAnalyzerRes,
+                                           ParamIDs::kAnalyzerSpd, ParamIDs::kMidiProgramChange, ParamIDs::kPluginBypass }.contains (id);
+            };
+            const auto different = [&]
+            {
+                juce::StringArray ids;
+                for (auto* parameter : vocal.getParameters())
+                    if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                    {
+                        const auto id = p->getParameterID();
+                        const float wanted = isGlobal (id) ? before[id] : bass.getAPVTS().getParameter (id)->getValue();
+                        if (std::abs (p->getValue() - wanted) > 1.0e-3f)
+                            ids.add (id);
+                    }
+                return ids;
+            };
+            expect (waitFor ([&] { return different().isEmpty(); }), different().joinIntoString (", "));
+
+            session.undo (vocalId);
+            const auto isBack = [&]
+            {
+                for (const auto& [id, value] : before)
+                    if (std::abs (vocal.getAPVTS().getParameter (id)->getValue() - value) > 1.0e-3f)
+                        return false;
+                return true;
+            };
+            expect (waitFor (isBack), "one undo step brings everything back");
+
+            expect (! session.applySettings (12345, settings));
+            expect (presets.fromClipboardText ("some words").empty());
+            expect (presets.fromClipboardText ("<OTHER><PARAM id=\"x\" value=\"1\"/></OTHER>").empty());
+
+            // Without a phase mode in the text, the track keeps its own
+            setRaw (vocal, ParamIDs::kProcessMode, 1.0f);
+            expect (waitFor ([&] { session.update(); const auto* v = session.find (vocalId); return v != nullptr && v->state.globals[9] > 0.5f; }));
+            expect (session.applySettings (vocalId, presets.fromClipboardText (presets.toClipboardText ({ { ParamIDs::bandParam (0, ParamIDs::kActive), 1.0f }, { ParamIDs::kOutputGain, -2.0f } }))));
+            expect (waitFor ([&] { return std::abs (raw (vocal, ParamIDs::kOutputGain) + 2.0f) < 0.05f; }));
+            expectEquals (raw (vocal, ParamIDs::kProcessMode), 1.0f);
+
+            panel.copyEq (bassId);
+            if (juce::SystemClipboard::getTextFromClipboard().isNotEmpty())    // not every test machine has one
+            {
+                expect (panel.pasteEq (vocalId));
+                expect (waitFor ([&] { return std::abs (raw (vocal, ParamIDs::kOutputGain) - raw (bass, ParamIDs::kOutputGain)) < 0.05f; }));
+            }
+            juce::SystemClipboard::copyTextToClipboard (clipboardBefore);
+        }
+
+        beginTest ("Loading a preset on another track");
+        {
+            auto& presets = bass.getPresetManager();
+            const auto& all = presets.getAllPresets();
+            const auto factory = std::find_if (all.begin(), all.end(), [] (const auto& p) { return p.isFactory; });
+            const auto presetName = factory->name;
+            vocal.getUndoManager().clearUndoHistory();
+            expect (session.loadPreset (vocalId, presetName, true));
+            expect (waitFor ([&] { return vocal.getPresetManager().getCurrentPresetName() == presetName; }));
+
+            expect (session.loadPreset (vocalId, "There is no such preset", true));
+            pump (400);
+            expectEquals (vocal.getPresetManager().getCurrentPresetName(), presetName);
+
+            // One that another EQ saved a moment ago
+            bass.getPresetManager().applyInit();
+            bass.getBandEditor().add (777.0f, 5.0f);
+            presets.saveCurrentAsPreset ("Mine from the bass");
+            expect (session.loadPreset (vocalId, "Mine from the bass", false));
+            expect (waitFor ([&] { return vocal.getPresetManager().getCurrentPresetName() == "Mine from the bass"; }));
+
+            expect (session.loadPreset (vocalId, {}, true));
+            expect (waitFor ([&]
+            {
+                for (int b = 0; b < Constants::kMaxBands; ++b)
+                    if (vocal.getBandEditor().isUsed (b))
+                        return false;
+                return true;
+            }), "reset");
+            session.undo (vocalId);
+            expect (waitFor ([&] { return std::abs (get (vocal, 0, ParamIDs::kFrequency) - 777.0f) < 1.0f && vocal.getBandEditor().isUsed (0); }), "undo of a reset");
         }
 
         beginTest ("An EQ that is removed disappears");

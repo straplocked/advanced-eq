@@ -26,6 +26,15 @@ public:
     void resized() override;
     void visibilityChanged() override;
     bool keyPressed (const juce::KeyPress&) override;
+    /** For the shortcuts of the editor: the EQ under the mouse. False if there is none. */
+    bool copyUnderMouse();
+    bool pasteUnderMouse();
+    bool undoUnderMouse (bool redo);
+
+    void copyEq (uint64_t instance);
+    /** False if the clipboard holds no settings of this plugin. */
+    bool pasteEq (uint64_t instance);
+
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
 
     /** The card of an EQ, for tests. */
@@ -39,6 +48,8 @@ private:
     void refresh();
     void layOutCards();
     void setColumns (int columns);
+    Card* findCardUnderMouse() const;
+    void addPresetItems (juce::PopupMenu& menu, uint64_t instance);
 
     AdvancedEQProcessor& processor;
     pfs::ClashMonitor& monitor;

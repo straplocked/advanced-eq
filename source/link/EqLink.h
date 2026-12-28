@@ -9,6 +9,8 @@
 #include "../utils/Constants.h"
 #include <pfs_core/pfs_core.h>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -27,10 +29,18 @@ namespace EqLink
 /** How many values a band has: BandEditor::allSuffixes(), in that order. */
 constexpr int kNumValues = 21;
 
+/** The settings outside the bands that make up the sound: what a preset may
+ *  hold, so neither bypass nor oversampling or the look of the analyzer. */
+constexpr const char* kGlobalIds[] = {
+    ParamIDs::kOutputGain, ParamIDs::kOutputPan, ParamIDs::kPanMode, ParamIDs::kOutputWidth, ParamIDs::kAutoGain,
+    ParamIDs::kGainScale, ParamIDs::kGainQ, ParamIDs::kAnalogMode, ParamIDs::kPhaseInvert,
+    ParamIDs::kProcessMode, ParamIDs::kLinearPhaseQuality };
+
 /** The settings of one EQ. Plain data: it is copied as bytes. */
 struct State
 {
     std::array<std::array<float, kNumValues>, Constants::kMaxBands> bands {};
+    std::array<float, std::size (kGlobalIds)> globals {};
     std::array<float, Constants::kMaxBands> dynamicGainDb {};   // what the dynamics add right now
     float outputGainDb = 0.0f;
     float gainScale = 1.0f;
@@ -50,14 +60,24 @@ int indexOf (const char* suffix);
 
 struct Command
 {
-    enum Type : uint32_t { none = 0, setValue, resetBand, setBypass, setOutputGain, endGesture, undo, redo };
+    enum Type : uint32_t { none = 0, setValue, resetBand, setBypass, setOutputGain, endGesture, undo, redo,
+                          applySettings, loadPreset };      // what is in Slot::mail
     uint32_t type = none;
     uint32_t band = 0;
     uint32_t value = 0;         // index, for setValue
     float amount = 0.0f;
 };
 
-/** Written by whoever owns it, except for the queue: that is filled by other
+/** What is too large for a command. */
+struct Mail
+{
+    std::array<std::array<float, kNumValues>, Constants::kMaxBands> bands {};
+    std::array<float, std::size (kGlobalIds)> globals {};
+    std::array<char, 256> presetName {};    // UTF-8, terminated; empty: the settings of a fresh EQ
+    uint32_t isFactoryPreset = 0;
+};
+
+/** Written by whoever owns it, except for the queue and the mail: those are filled by other
  *  windows. All of them live on the host's one message thread. */
 struct Slot
 {
@@ -69,12 +89,13 @@ struct Slot
     std::atomic<uint32_t> written, read;    // commands so far
     pfs::link::SeqLocked<State> state;
     std::array<Command, kQueueSize> queue;
+    pfs::link::SeqLocked<Mail> mail;
 };
 
 struct Block
 {
     // The number changes with the layout, and with the meaning of the values
-    static constexpr const char* name = "pfs-eq-1";
+    static constexpr const char* name = "pfs-eq-2";
 
     std::atomic<int64_t> lastWatchedMs;
     std::array<Slot, pfs::link::kMaxSlots> slots;
@@ -86,8 +107,10 @@ class Publisher : private juce::Timer
 public:
     struct Source
     {
-        std::function<void (State&)> describe;      ///< fills in everything but the bands
+        std::function<void (State&)> describe;      ///< fills in everything but the parameters
         std::function<void()> startUndoStep;        ///< what follows is undone on its own
+        std::function<void (const pfs::PresetLibrary::Values&)> applySettings;      ///< each of these is one undo step
+        std::function<void (const juce::String& name, bool isFactory)> loadPreset;
     };
 
     /** @param instance  TrackLink::getId() */
@@ -99,6 +122,7 @@ private:
     void timerCallback() override;
     bool ensureSlot (int64_t now);
     void execute (const Command& command);
+    void open (Mail& mail, uint32_t type);
     void setParameter (const juce::String& id, float value);
     void endGestures();
 
@@ -139,11 +163,19 @@ public:
     bool undo (uint64_t id);
     bool redo (uint64_t id);
 
+    /** The whole sound of an EQ, for PresetLibrary::toClipboardText(). Empty if it is gone. */
+    pfs::PresetLibrary::Values getSettings (uint64_t id) const;
+    /** One undo step there. Settings that are left out stay as they are. */
+    bool applySettings (uint64_t id, const pfs::PresetLibrary::Values&);
+    /** The other EQ loads it from its own list. No name: the settings of a fresh EQ. */
+    bool loadPreset (uint64_t id, const juce::String& name, bool isFactory);
+
     /** Uses a free band. Returns -1 if there is none. */
     int addBand (uint64_t id, float hz, float gainDb, FilterType type);
 
 private:
     bool send (uint64_t id, const Command& command);
+    bool sendMail (uint64_t id, Command::Type, const Mail&);
     Slot* findSlot (uint64_t id);
 
     juce::SharedResourcePointer<pfs::link::SharedBlock<Block>> memory;
