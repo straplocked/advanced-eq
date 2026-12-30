@@ -15,6 +15,8 @@
 #include "parameters/ParameterIDs.h"
 #include "presets/StateMigration.h"
 #include "utils/MathUtils.h"
+#include "ui/LookAndFeel/ColourPalette.h"
+#include "ui/components/GraphGestures.h"
 
 AdvancedEQProcessor::AdvancedEQProcessor()
     : AudioProcessor (BusesProperties()
@@ -65,10 +67,27 @@ AdvancedEQProcessor::AdvancedEQProcessor()
                                     [this] { apvts.copyState(); undoManager.beginNewTransaction(); },
                                     [this] (const auto& values) { presetManager.applyValues (values); },
                                     [this] (const juce::String& name, bool isFactory) { loadPresetByName (name, isFactory); } });
+
+    pfs::SettingsPublisher::Plugin plugin;
+    plugin.controls = { ParamIDs::kOutputGain, ParamIDs::kGainScale, ParamIDs::kAnalogMode, ParamIDs::kAutoGain,
+                        ParamIDs::kProcessMode, ParamIDs::kOutputWidth, ParamIDs::kOutputPan, ParamIDs::kPhaseInvert };
+    plugin.shortNames = { "Output", "Scale", "Character", "", "Mode", "Width", "Pan", "" };
+    plugin.units = { " dB", " %" };
+    plugin.bypass = ParamIDs::kPluginBypass;
+    plugin.hostTrack = &hostTrack;
+    plugin.describe = [this] (pfs::link::InstanceState& state) { describeCard (state); };
+    plugin.startUndoStep = [this] { apvts.copyState(); undoManager.beginNewTransaction(); };
+    plugin.addHandle = [this] (float hz, float db)
+    {
+        const float scale = apvts.getRawParameterValue (ParamIDs::kGainScale)->load() * 0.01f;
+        return addCut ({ hz, db / juce::jmax (0.05f, scale), 1.0f }) >= 0;
+    };
+    settingsPublisher = std::make_unique<pfs::SettingsPublisher> (trackLink, apvts, undoManager, presetManager, plugin);
 }
 
 AdvancedEQProcessor::~AdvancedEQProcessor()
 {
+    settingsPublisher.reset();
     eqPublisher.reset();
 }
 
@@ -481,6 +500,66 @@ void AdvancedEQProcessor::copyAtoB()
     const juce::ScopedLock sl (abLock);
     stateSlotA = apvts.copyState();
     stateSlotB = stateSlotA.createCopy();
+}
+
+/** The curve and its dots, for the window that shows all plugins. */
+void AdvancedEQProcessor::describeCard (pfs::link::InstanceState& state)
+{
+    using namespace pfs::link;
+    EqLink::State now;
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+        for (const char* suffix : { ParamIDs::kActive, ParamIDs::kBypass, ParamIDs::kType, ParamIDs::kFrequency, ParamIDs::kGain, ParamIDs::kQ,
+                                    ParamIDs::kSlope, ParamIDs::kDynEnabled, ParamIDs::kSpectralOn })
+            now.bands[(size_t) b][(size_t) EqLink::indexOf (suffix)] = bandEditor.get (b, suffix);
+    describeForOthers (now);
+
+    float largest = 0.0f;
+    for (int b = 0; b < Constants::kMaxBands; ++b)
+    {
+        if (! now.isUsed (b))
+            continue;
+        const bool hasGain = GraphGestures::shapeHasGain (now.getType (b));
+        const auto id = [b] (const char* suffix) { return hashOf (ParamIDs::bandParam (b, suffix)); };
+        auto& handle = state.handles[state.numHandles++];
+        handle.hz = now.get (b, ParamIDs::kFrequency);
+        handle.db = hasGain ? now.get (b, ParamIDs::kGain) * now.gainScale : 0.0f;
+        handle.q = now.get (b, ParamIDs::kQ);
+        handle.dbPerGain = now.gainScale;
+        handle.colourARGB = ColourPalette::bandColour (b).getARGB();
+        handle.bypassed = now.isOn (b, ParamIDs::kBypass) ? 1u : 0u;
+        handle.frequency = id (ParamIDs::kFrequency);
+        handle.gain = hasGain ? id (ParamIDs::kGain) : 0u;
+        handle.quality = id (ParamIDs::kQ);
+        handle.bypass = id (ParamIDs::kBypass);
+        handle.active = id (ParamIDs::kActive);
+        largest = juce::jmax (largest, std::abs (handle.db));
+    }
+
+    if (std::memcmp (&now, &cardState, sizeof (now)) != 0)
+    {
+        cardState = now;
+        cardCurve.fill (0.0f);
+        for (int b = 0; b < Constants::kMaxBands; ++b)
+        {
+            if (! now.isUsed (b) || now.isOn (b, ParamIDs::kBypass))
+                continue;
+            const auto type = now.getType (b);
+            const bool dynamic = now.isOn (b, ParamIDs::kDynEnabled) && ! now.isOn (b, ParamIDs::kSpectralOn);
+            const float gain = juce::jlimit (-60.0f, 60.0f, now.get (b, ParamIDs::kGain) * now.gainScale
+                                                              + (dynamic ? now.dynamicGainDb[(size_t) b] : 0.0f));
+            const float q = now.get (b, ParamIDs::kQ);
+            cardFilter.prepare (juce::jmax (8000.0f, now.sampleRate));
+            cardFilter.setParameters (type, now.get (b, ParamIDs::kFrequency), type == FilterType::Bell ? EqBand::tightenQ (q, gain, now.proportionalQ) : q,
+                                      gain, now.get (b, ParamIDs::kSlope));
+            for (int i = 0; i < kNumBands; ++i)
+                cardCurve[(size_t) i] += (float) cardFilter.getMagnitudeAtFrequency (bandToHz ((float) i));
+        }
+        for (auto& db : cardCurve)
+            db = juce::jlimit (-90.0f, 90.0f, db);
+    }
+    state.hasCurve = 1;
+    state.curveDb = cardCurve;
+    state.curveRangeDb = largest > 14.5f ? 32.0f : 16.0f;
 }
 
 void AdvancedEQProcessor::copyBtoA()

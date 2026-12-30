@@ -87,6 +87,9 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
             onViewClicked (viewButton);
     };
     addAndMakeVisible (viewButton);
+    allButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    allButton.setColour (juce::TextButton::textColourOffId, ColourPalette::textDim());
+    addAndMakeVisible (allButton);
 
     // Output knobs. Their values show while they move.
     struct Knob { juce::Slider& slider; juce::Label& label; const char* id; const char* name; double neutral; std::function<juce::String (double)> text; };
@@ -149,6 +152,7 @@ HeaderToolbar::HeaderToolbar (AdvancedEQProcessor& p)
     abToggleButton.setComponentID ("header.abToggle");
     copyABButton.setComponentID ("header.copyAB");
     viewButton.setComponentID ("header.view");
+    allButton.setComponentID ("header.all");
     outputGainSlider.setComponentID ("header.outputGain");
     outputWidthSlider.setComponentID ("header.outputWidth");
     outputPanSlider.setComponentID ("header.outputPan");
@@ -195,10 +199,11 @@ void HeaderToolbar::resized()
     // --- Left side: title, undo/redo, A/B ---
     bounds.removeFromLeft (160); // title "ADVANCED EQ" (Audiowide font)
 
-    auto undoArea = bounds.removeFromLeft (36);
+    const int iconWidth = getWidth() < 900 ? 28 : 36;       // the preset name needs the room
+    auto undoArea = bounds.removeFromLeft (iconWidth);
     undoButton.setBounds (undoArea.withHeight (22).withCentre (undoArea.getCentre()));
 
-    auto redoArea = bounds.removeFromLeft (36);
+    auto redoArea = bounds.removeFromLeft (iconWidth);
     redoButton.setBounds (redoArea.withHeight (22).withCentre (redoArea.getCentre()));
 
     bounds.removeFromLeft (6);
@@ -233,6 +238,9 @@ void HeaderToolbar::resized()
 
     auto viewArea = bounds.removeFromRight (22);
     viewButton.setBounds (viewArea.withHeight (22).withCentre (viewArea.getCentre()));
+    bounds.removeFromRight (4);
+    auto allArea = bounds.removeFromRight (28);
+    allButton.setBounds (allArea.withHeight (22).withCentre (allArea.getCentre()));
 
     bounds.removeFromRight (8);
 

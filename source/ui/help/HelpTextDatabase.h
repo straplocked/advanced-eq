@@ -44,6 +44,13 @@ inline juce::String getHelpText (const juce::String& componentID)
         { "bottom.processMode",  "Processing Mode \xe2\x80\x94 Zero Latency, Natural Phase (the phase of analog filters up to 20 kHz, short delay) or Linear Phase (no phase shift, longer delay)." },
         { "bottom.lpQuality",    "Resolution \xe2\x80\x94 of Linear Phase and spectral bands. Higher is more exact in the bass and adds more delay. Spectral bands go up to High." },
         { "header.view",         "View \xe2\x80\x94 window sizes, and bigger text and controls. F11 fills the screen." },
+        { "header.all", "All plugins \xe2\x80\x94 the Advanced plugins of every track in one window. Change, bypass and copy any of them from here." },
+        { "all.track", "Track \xe2\x80\x94 click to keep it at the top." },
+        { "all.card", "Plugin \xe2\x80\x94 drag or click a value to change it, double-click for its default. Click the name to select it, with Shift or Cmd for several: the same control then moves on all of them. Double-click the name for a large view. The arrow has presets, copy, paste and undo." },
+        { "all.filter", "Filter \xe2\x80\x94 only shows the tracks with this in their name." },
+        { "all.kind", "Type \xe2\x80\x94 only shows one kind of plugin." },
+        { "all.size", "Size \xe2\x80\x94 larger cards with more controls, or more of them at once. Pinching does the same." },
+        { "all.close", "Close \xe2\x80\x94 back to this plugin. Esc does the same." },
         { "header.outputGain",   "Output Gain \xe2\x80\x94 adjusts overall output level after EQ processing (-30 to +30 dB)." },
         { "bottom.help",         "Help Mode \xe2\x80\x94 hover over any control to see what it does." },
 

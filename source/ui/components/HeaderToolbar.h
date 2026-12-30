@@ -25,6 +25,9 @@ public:
 
     void paint (juce::Graphics& g) override;
     void resized() override;
+
+    /** Opens the plugins of all tracks: see pfs::ScaledEditor::addAllPlugins(). */
+    juce::TextButton& getAllButton() { return allButton; }
     void mouseDown (const juce::MouseEvent& e) override;
 
     std::function<void (juce::Component&)> onViewClicked;
@@ -49,6 +52,7 @@ private:
 
     // Right-side controls
     juce::TextButton viewButton { juce::String::charToString (0x2922) }; // ⤢
+    juce::TextButton allButton { "All" };
     juce::Slider outputGainSlider;
     juce::Slider outputWidthSlider;
     juce::Slider outputPanSlider;

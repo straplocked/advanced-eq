@@ -149,6 +149,8 @@ AdvancedEQEditor::AdvancedEQEditor (AdvancedEQProcessor& p)
     if (processorRef.overview.open)
         showAllEqs (true);
 
+    addAllPlugins (p.getTrackLink(), ColourPalette::clashColours(), headerToolbar.getAllButton(), headerToolbar, helpOverlay);
+
     // Software painting by default (cheaper on macOS); the OpenGL renderer is
     // kept as an opt-in with ADVANCED_EQ_ENABLE_OPENGL=1.
     if (openGLDisabledByEnvironment())
