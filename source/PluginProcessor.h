@@ -72,6 +72,8 @@ public:
     juce::UndoManager& getUndoManager() { return undoManager; }
     MidiLearnManager& getMidiLearnManager() { return midiLearnManager; }
     pfs::TrackLink& getTrackLink() { return trackLink; }
+    pfs::SettingsPublisher& getSettingsPublisher() { return *settingsPublisher; }
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &hostTrack; }
 
     /** Adds a bell cut in a free band. Returns the band, or -1 if all are used. */
     int addCut (const pfs::link::CutRequest& cut);
@@ -134,6 +136,7 @@ private:
     void pushBandParameters();
     ProcessingChain::Structure getWantedStructure() const;
     void describeForOthers (EqLink::State& state);
+    void describeCard (pfs::link::InstanceState& state);
     void loadPresetByName (const juce::String& name, bool isFactory);
     int addBand (const pfs::link::CutRequest& cut, const std::function<void (int)>& extra);
 
@@ -216,6 +219,16 @@ private:
     float peakHoldL = 0.0f;
     float peakHoldR = 0.0f;
     float peakDecayCoeff = 0.0f;
+
+    // The curve as other windows show it. Only computed again after a change.
+    EqLink::State cardState;
+    std::array<float, pfs::link::kNumBands> cardCurve {};
+    CascadedFilter cardFilter;
+
+    // Lets the windows of the other Advanced plugins show and change the settings
+    // of this one. Goes first, because it uses everything above.
+    pfs::HostTrack hostTrack;
+    std::unique_ptr<pfs::SettingsPublisher> settingsPublisher;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AdvancedEQProcessor)
 };

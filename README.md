@@ -38,6 +38,7 @@ An open-source parametric equalizer audio plugin built with [JUCE 8](https://juc
 
 ### Workflow
 - **All EQs** -- the EQ of every track side by side, with spectrum and clashes. Move, add, bypass and remove bands on any of them from one window; copy a whole EQ to another track (Cmd/Ctrl+C and V with the mouse over it), load presets on any track; filter by track name, pin, zoom
+- **[All plugins in one window](https://github.com/straplocked/pfs-core/blob/main/docs/all-plugins.md):** see and change the Advanced plugins of every track from here
 - **Whole bands:** bypass, split into left/right or mid/side, invert, copy and paste between EQs
 - **Zoom** into the frequency axis by dragging its scale
 - **Undo/Redo** with Cmd+Z / Cmd+Shift+Z keyboard shortcuts
